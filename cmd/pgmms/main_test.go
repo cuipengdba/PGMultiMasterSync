@@ -12,7 +12,7 @@ func TestLocalCommands(t *testing.T) {
 		args string
 		want string
 	}{
-		{"version", "0.1.0-dev"}, {"help", "pgmms init"}, {"init --help", "--table"},
+		{"version", version}, {"help", "pgmms init"}, {"init --help", "--table"},
 	} {
 		var out, errs bytes.Buffer
 		if code := run(context.Background(), strings.Fields(tc.args), &out, &errs); code != 0 || !strings.Contains(out.String(), tc.want) || errs.Len() != 0 {

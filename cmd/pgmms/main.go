@@ -16,7 +16,7 @@ import (
 	"github.com/cuipengdba/PGMultiMasterSync/internal/db"
 )
 
-const version = "0.1.0-dev"
+const version = "0.1.0"
 const help = `PGMultiMasterSync | 本地事务捕获
 
   pgmms doctor --db shop [--table public.items]
@@ -25,7 +25,7 @@ const help = `PGMultiMasterSync | 本地事务捕获
   pgmms version
 
 使用 psql 和标准 PGHOST、PGPORT、PGUSER、PGPASSFILE 连接参数。
-init 会安装本地日志和触发器。当前开发版尚不发送数据。`
+init 会安装本地日志和触发器。本版尚不发送数据。`
 
 var (
 	dbName    = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_-]{0,62}$`)

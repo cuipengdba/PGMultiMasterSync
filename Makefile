@@ -18,3 +18,7 @@ integration:
 	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-linux-amd64,target=/opt/pgmms,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/tests/integration.sh,target=/opt/integration.sh,readonly" \
 	  --entrypoint bash $(PG_IMAGE) /opt/integration.sh
+
+.PHONY: package
+package:
+	bash scripts/package.sh

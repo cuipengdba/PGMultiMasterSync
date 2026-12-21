@@ -1,0 +1,23 @@
+# 安装与运维
+
+从[仓库发布页](https://github.com/cuipengdba/PGMultiMasterSync/releases)下载同一版本的 Linux amd64 包和 SHA256SUMS，放在单独目录。以测试角色解压。
+
+```bash
+sha256sum -c SHA256SUMS
+tar xzf PGMultiMasterSync-*-linux-amd64.tar.gz
+export PATH="$PWD:$PATH"
+pgmms version
+psql --version
+```
+
+发布包中的 BUILDINFO 记录提交、编译器和目标平台。SHA256SUMS 用来检查传输完整性。预览包尚未签名。源码编译见[贡献指南](../CONTRIBUTING.md)。
+
+使用本地 Unix socket 或 libpq 环境变量。参考 [连接配置](../configs/pg.env.example)。使用权限为 0600 的 PGPASSFILE，应用角色只授予受管表所需的 DML 权限。
+
+## 故障排查
+
+- `doctor` 失败时检查版本、主键、对象类型、写权限与 pgactive 直接复制冲突。
+- `init` 超时时先查 `status`，用原角色和相同参数重试。切勿直接删除元数据模式。
+- 触发器被禁用后先停止相关写入，保留业务表和日志，核查异常期间的变更。重新启用只能保护后续写入。
+- 监控日志占用，确保业务库和备份有足够磁盘空间。禁止手工清理仍需补传的记录。备份覆盖整个数据库，恢复到隔离实例核对业务行和事件。
+- 升级或回退前记录二进制版本与数据库结构。首个预览只支持新建测试环境。不要对已有生产库试装。

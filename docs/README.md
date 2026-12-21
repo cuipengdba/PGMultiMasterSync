@@ -1,0 +1,12 @@
+# 文档索引
+
+[首页](../README.md) · [English](en/README.md)
+
+| 我想做什么 | 文档 |
+|---|---|
+| 用独立数据库验证写入与回滚 | [十分钟示例](QUICKSTART.md) |
+| 理解命令、返回码与字段范围 | [使用说明](USAGE.md) |
+| 下载、验包、配置权限与排障 | [安装和运维](DEPLOY.md) |
+| 了解离线写入和并发修改的处理方案 | [设计稿](design.md) |
+| 查看每个版本的实际验证范围 | [验收](ACCEPTANCE.md) · [变更](../CHANGELOG.md) |
+| 参与开发 | [路线图](../ROADMAP.md) · [贡献](../CONTRIBUTING.md) |

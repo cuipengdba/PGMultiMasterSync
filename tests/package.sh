@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+(cd dist && sha256sum -c SHA256SUMS)
+tar -xzf "dist/$(awk '{print $2}' dist/SHA256SUMS)" -C "$stage"
+grep -qx "commit=$(git rev-parse HEAD)" "$stage/BUILDINFO"
+cmp <("$stage/pgmms" version) <(sed -n 's/^version=/pgmms /p' "$stage/BUILDINFO")
+image=$(awk '/^PG_IMAGE /{print $3}' Makefile)
+chmod 755 "$stage"
+docker run --rm --network none --user postgres --tmpfs /tmp:rw,exec,size=750m,mode=1777 \
+  --mount "type=bind,source=$stage,target=/bundle,readonly" --entrypoint bash "$image" -ec '
+    export PGHOST=/tmp PGUSER=postgres PATH=/bundle:$PATH
+    initdb --no-locale -E UTF8 --auth-host=reject --auth-local=trust -D /tmp/test >/dev/null
+    pg_ctl -D /tmp/test -o "-k /tmp -c listen_addresses=" -l /tmp/log -w start >/dev/null
+    bash /bundle/examples/local.sh
+    pg_ctl -D /tmp/test -m fast -w stop >/dev/null
+  '
