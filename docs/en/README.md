@@ -33,6 +33,8 @@ The three-VM trial recovered the business data and reached generation 2. A later
 
 ## Three-writer recovery
 
+The [v0.3.0 preview](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.3.0) was built twice from clean checkouts of [d65f97a](https://github.com/cuipengdba/PGMultiMasterSync/commit/d65f97a4b34b4c2cc785854f6702d6d5ded7a244). The Linux amd64 archives matched byte for byte. A fresh download passed the checksum and local example tests on PostgreSQL 18.7. The release binary also passed the relay and managed tests with stock pgactive 2.1.10. See the [checksums and test record](../acceptance/v0.3.0.md). This preview is unsigned.
+
 In the [three-VM trial](../acceptance/managed-t01.md), the controller delivered six initial transactions across the six directions. Each writer originated one transaction and sent it to two peers. While C was stopped, A and B each inserted 5,000 rows, updated one and deleted another. A and B exchanged the two batches directly. C restarted from its own directory, received both batches through pgactive and reached 10,001 rows within 15 seconds of startup. All three nodes agreed on the expected values, transaction history, schema and 10,003 versions including two tombstones. The VM test used a development build and the optional pgactive patch.
 
 The previous soak stopped at round three because one delivery fell back to direct transport. All rows arrived. The continuous 72-hour test remains open. This preview backs off between incomplete reads for up to ten seconds within the existing twelve-second publish and read budget. Each direction reports `relay_polls` when it polls. Sustained lag can still trigger `direct-lag`.
