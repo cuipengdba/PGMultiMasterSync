@@ -11,11 +11,11 @@
 
 [下载](https://github.com/cuipengdba/PGMultiMasterSync/releases) · [快速开始](docs/SYNC.md) · [文档索引](docs/README.md) · [版本路线图](ROADMAP.md)
 
-## v0.2.0 · 双向同步预览
+## [v0.2.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.2.0) · 双向同步预览
 
 两个 PostgreSQL 18 数据库可以分别写入，再按事务交换修改。中途断开，下轮会从已收到的事务继续。两端更新同一字段且值不同时，保留原始事务，避免静默覆盖。**当前只用于隔离测试，暂不支持生产部署。**
 
-[建立第二个可写节点](docs/SYNC.md) · [冲突示例](docs/SYNC.md#同一行同时修改) · [当前协议](docs/protocol.md) · [历史版本](CHANGELOG.md)
+[建立第二个可写节点](docs/SYNC.md) · [冲突示例](docs/SYNC.md#同一行同时修改) · [当前协议](docs/protocol.md) · [验收结果](docs/acceptance/v0.2.0.md) · [历史版本](CHANGELOG.md)
 
 ```mermaid
 flowchart LR

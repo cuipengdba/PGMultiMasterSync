@@ -11,7 +11,7 @@
 
 [Downloads](https://github.com/cuipengdba/PGMultiMasterSync/releases) · [Documentation](docs/en/README.md) · [Roadmap](ROADMAP.en.md)
 
-## v0.2.0 · Bidirectional replication preview
+## [v0.2.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.2.0) · Bidirectional replication preview
 
 Bootstrap an empty peer from a consistent snapshot. Write on either side, exchange transactions and retry interrupted transfers. Both databases retain conflicting changes for investigation. Direct transport only. Use isolated test databases.
 
