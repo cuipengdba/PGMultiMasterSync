@@ -33,6 +33,8 @@ The three-VM trial recovered the business data and reached generation 2. A later
 
 ## Conflict checks
 
+The unsigned [v0.4.0 preview](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.4.0) was built twice from clean checkouts. Both archives matched the main CI build. The downloaded draft passed the v0.3.0 migration and conflict tests. After publication, a fresh download passed checksum, version, commit and local example checks on PostgreSQL 18.7. See the [release evidence](../acceptance/v0.4.0.md).
+
 The [v0.4.0 tests](../acceptance/conflicts.md) ran on three isolated Ubuntu 24.04 VMs with PostgreSQL 18.7. A 128 KiB edit and a concurrent quantity update merged. Out-of-order changes waited for their predecessors. All three nodes applied four reviewed decisions. In separate negative tests, late updates following a reversion, key reuse or an unseen decision were quarantined. The [operator guide](SYNC.md#manual-decisions) covers upgrades and manual review.
 
 A development run stopped in round 15 after 957 seconds. All three nodes reported zero pending packets despite different data. Retrying in the original group delivered six missing copies. A second pass sent none. All three nodes agreed on 45 rows and 45 packets. The 72-hour gate remains open.
