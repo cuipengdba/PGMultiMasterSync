@@ -24,8 +24,8 @@ package:
 	bash scripts/package.sh
 
 
-.PHONY: relay-test managed-test
-relay-test managed-test:
+.PHONY: relay-test managed-test timeout-test timeout-reference
+relay-test managed-test timeout-test timeout-reference:
 	test -n "$(PGACTIVE_BUNDLE)" && test -f "$(PGACTIVE_BUNDLE)"
 	mkdir -p bin
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms-linux-amd64 ./cmd/pgmms
@@ -35,4 +35,4 @@ relay-test managed-test:
 	  --mount "type=bind,source=$(abspath $(PGACTIVE_BUNDLE)),target=/input/pgactive.tgz,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/deploy/pgactive,target=/code/deploy/pgactive,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/tests,target=/code/tests,readonly" \
-	  --entrypoint bash $(PG_IMAGE) -ec 'tar xzf /input/pgactive.tgz -C /; exec gosu postgres timeout 620 bash /code/tests/$(patsubst %-test,%,$@).sh'
+	  --entrypoint bash $(PG_IMAGE) -ec 'tar xzf /input/pgactive.tgz -C /; exec gosu postgres timeout 620 bash /code/tests/$(firstword $(subst -, ,$@)).sh $(if $(filter timeout-reference,$@),reference)'

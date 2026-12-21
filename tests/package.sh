@@ -7,6 +7,8 @@ trap 'rm -rf -- "$stage"' EXIT
 tar -xzf "dist/$(awk '{print $2}' dist/SHA256SUMS)" -C "$stage"
 grep -qx "commit=$(git rev-parse HEAD)" "$stage/BUILDINFO"
 bash -n "$stage/deploy/pgactive/managed.sh"
+bash -n "$stage/deploy/pgactive/patches/apply.sh"
+cmp deploy/pgactive/patches/pgactive-2.1.10-socket.patch "$stage/deploy/pgactive/patches/pgactive-2.1.10-socket.patch"
 cmp deploy/pgactive/relay.sql "$stage/deploy/pgactive/relay.sql"
 cmp <("$stage/pgmms" version) <(sed -n 's/^version=/pgmms /p' "$stage/BUILDINFO")
 image=$(awk '/^PG_IMAGE /{print $3}' Makefile)

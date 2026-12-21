@@ -1,0 +1,28 @@
+diff --git a/src/pgactive_apply.c b/src/pgactive_apply.c
+index a50d6e7..81ed789 100644
+--- a/src/pgactive_apply.c
++++ b/src/pgactive_apply.c
+@@ -2750,2 +2749,0 @@ pgactive_apply_work(PGconn *streamConn)
+-	fd = PQsocket(streamConn);
+-
+@@ -2774,0 +2773,11 @@ pgactive_apply_work(PGconn *streamConn)
++		/*
++		 * PGMultiMasterSync change: libpq can close its socket on a failed
++		 * read. Never register the old descriptor with the next wait set.
++		 */
++		fd = PQsocket(streamConn);
++		if (fd < 0 || PQstatus(streamConn) == CONNECTION_BAD)
++		{
++			pgactive_count_disconnect();
++			ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
++							errmsg("pgactive transport connection closed")));
++		}
+@@ -2808,2 +2817,6 @@ pgactive_apply_work(PGconn *streamConn)
+-		if (rc & WL_SOCKET_READABLE)
+-			PQconsumeInput(streamConn);
++		if ((rc & WL_SOCKET_READABLE) && !PQconsumeInput(streamConn))
++		{
++			pgactive_count_disconnect();
++			ereport(ERROR, (errcode(ERRCODE_CONNECTION_FAILURE),
++							errmsg("pgactive transport connection closed")));
++		}

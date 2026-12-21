@@ -33,6 +33,7 @@ type linkReport struct {
 	Left      string     `json:"left"`
 	Right     string     `json:"right"`
 	State     string     `json:"state"`
+	Reason    string     `json:"reason,omitempty"`
 	ElapsedMS int64      `json:"elapsed_ms"`
 	Result    *db.Result `json:"result,omitempty"`
 }
@@ -55,6 +56,7 @@ func round(ctx context.Context, endpoints []string, sync pairSync) ([]linkReport
 			item := linkReport{Left: left, Right: right, State: "ok", ElapsedMS: elapsed}
 			if err != nil {
 				item.State = "retry"
+				item.Reason = db.RetryReason(err)
 				ok = false
 			} else {
 				item.Result = &result

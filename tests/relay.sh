@@ -146,6 +146,39 @@ start tc
 pump
 for n in a b c; do [[ $(sql "$n" 'SELECT count(*) FROM items') == 10003 ]]; done
 echo 'PASS: relay restart and changes made on both sides'
+# Delay the publish acknowledgement after commit, then delay a read. The
+# first must retry. Only the latter has a verified source receipt.
+mkdir delay
+export ORIGINAL_PSQL
+ORIGINAL_PSQL=$(command -v psql)
+cat >delay/psql <<'WRAP'
+#!/usr/bin/env bash
+set -euo pipefail
+cat >delayed.sql
+if [[ $DELAY == publish ]] && grep -q 'INSERT INTO pgmms_relay.packets' delayed.sql; then
+    "$ORIGINAL_PSQL" "$@" <delayed.sql >/dev/null
+    exec sleep 24
+fi
+if [[ $DELAY == pull ]] && grep -q 'FROM pgmms_relay.packets,req' delayed.sql; then
+    grep -q 'BEGIN READ ONLY' delayed.sql
+    if grep -q 'CREATE TEMP' delayed.sql; then exit 1; fi
+    exec sleep 24
+fi
+exec "$ORIGINAL_PSQL" "$@" <delayed.sql
+WRAP
+chmod 700 delay/psql
+sql a "UPDATE items SET note='delayed' WHERE id=42"
+pair(){ PATH="$root/delay:$PATH" DELAY="$1" "$bin" run --once --peers @a,@b --via @ta,@tb; }
+if pair publish >retry.json; then exit 1; fi
+grep -q '"reason":"relay-publish-timeout"' retry.json
+[[ $(sql b "SELECT note='during outage' FROM items WHERE id=42") == t ]]
+pair pull >fallback.json
+grep -q '"path":"direct-read-timeout"' fallback.json
+[[ $(sql b "SELECT note='delayed' FROM items WHERE id=42") == t ]]
+report=$(pump)
+[[ $(grep -o '"path":"pgactive"' <<<"$report" | wc -l) == 1 ]]
+[[ $(sql c "SELECT note='delayed' FROM items WHERE id=42") == t ]]
+echo 'PASS: ambiguous publish retried, read-only polling, confirmed read timeout fallback and no duplicate'
 # Only this disposable transport cluster has a small slot retention budget.
 # Leave C's business cluster writable, stop its transport, force WAL removal
 # and require a real invalidated slot before exercising the direct path.

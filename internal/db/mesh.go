@@ -30,8 +30,8 @@ func script(name string) ([]byte, error) {
 	return b, nil
 }
 
-// Encode values as COPY data on stdin. Secrets and row images are never
-// command-line arguments or SQL literals. Refuse a malformed server response.
+// Send values via stdin. Secrets and row images are never command-line
+// arguments or SQL literals. Refuse a malformed server response.
 func exchange(ctx context.Context, database, action string, input []byte, init *Request) (json.RawMessage, error) {
 	r := Request{Database: database}
 	if init != nil {
@@ -56,6 +56,8 @@ func exchange(ctx context.Context, database, action string, input []byte, init *
 		src = post
 	} else if action == "snapshot" {
 		sql.WriteString("BEGIN ISOLATION LEVEL REPEATABLE READ;\n")
+	} else if action == "pull" {
+		sql.WriteString("BEGIN READ ONLY;\n")
 	} else {
 		sql.WriteString("BEGIN;\n")
 	}
@@ -67,7 +69,14 @@ SET LOCAL bytea_output='hex';
 SET LOCAL row_security=off;
 SET LOCAL client_min_messages=warning;
 `)
-	if input != nil {
+	if action == "pull" {
+		// Polling passes only the group, origin and batch range. Bind a single
+		// protocol parameter instead of writing temp objects on every poll.
+		sql.Write(src)
+		sql.WriteString("\n\\bind '")
+		sql.WriteString(base64.StdEncoding.EncodeToString(input))
+		sql.WriteString("'\n\\g\n")
+	} else if input != nil {
 		sql.WriteString("CREATE TEMP TABLE pgmms_input (data text) ON COMMIT DROP;\nCOPY pg_temp.pgmms_input FROM STDIN;\n")
 		enc := base64.NewEncoder(base64.StdEncoding, &sql)
 		if _, err = enc.Write(input); err != nil {
@@ -78,7 +87,9 @@ SET LOCAL client_min_messages=warning;
 		}
 		sql.WriteString("\n\\.\nCREATE FUNCTION pg_temp.input() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT convert_from(decode(data,'base64'),'UTF8')::jsonb FROM pg_temp.pgmms_input $$;\n")
 	}
-	sql.Write(src)
+	if action != "pull" {
+		sql.Write(src)
+	}
 	if action != "init" {
 		sql.WriteString("\nCOMMIT;\n")
 	}
@@ -233,9 +244,15 @@ func deliver(ctx context.Context, from, to string, source, target hello, pair Re
 			}
 		}
 		if len(block.Packets) > 0 {
-			data, d.Path, err = route(ctx, pair, data)
+			var path string
+			data, path, err = route(ctx, pair, data)
 			if err != nil {
 				return d, err
+			}
+			// A later successful page must not hide an earlier fallback from
+			// the controller's cutover check.
+			if d.Path == "" || d.Path == "pgactive" {
+				d.Path = path
 			}
 		}
 		receipt, err := exchange(ctx, to, "receive", data, nil)

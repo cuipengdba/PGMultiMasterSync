@@ -9,9 +9,60 @@ import (
 
 type RelayPair struct{ Sender, Receiver string }
 
+var (
+	errPublishTimeout = errors.New("transport publish acknowledgement timed out")
+	errPublish        = errors.New("transport publisher unavailable or packet rejected")
+	errPull           = errors.New("transport subscriber unavailable")
+	errMismatch       = errors.New("transport returned a different packet")
+)
+
+// RetryReason exposes a closed set of diagnostics, never libpq error text.
+func RetryReason(err error) string {
+	switch {
+	case errors.Is(err, errPublishTimeout):
+		return "relay-publish-timeout"
+	case errors.Is(err, errPublish):
+		return "relay-publish"
+	case errors.Is(err, errPull):
+		return "relay-read"
+	case errors.Is(err, errMismatch):
+		return "relay-mismatch"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	}
+	return ""
+}
+
 type receivedPacket struct {
 	Digest string
 	Body   struct{ Batch int64 }
+}
+
+// A lagging subscriber can return a subset. Do not treat a divergent
+// partial reply as lag, even when fewer rows arrived than were requested.
+func matchesPublished(sent, got []receivedPacket) bool {
+	next := 0
+	for _, p := range got {
+		for next < len(sent) && sent[next].Body.Batch < p.Body.Batch {
+			next++
+		}
+		if next == len(sent) || p.Digest == "" || p != sent[next] {
+			return false
+		}
+		next++
+	}
+	return true
+}
+
+// This path is available only after a verified publication. Never convert
+// cancellation of the caller, a rejected publish or bad data into delivery.
+func readTimeout(ctx context.Context, data json.RawMessage) (json.RawMessage, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	return data, "direct-read-timeout", nil
 }
 
 func route(ctx context.Context, pair RelayPair, data json.RawMessage) (json.RawMessage, string, error) {
@@ -28,9 +79,15 @@ func route(ctx context.Context, pair RelayPair, data json.RawMessage) (json.RawM
 	relayCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	reply, err := exchange(relayCtx, pair.Sender, "publish", data, nil)
+	if ctx.Err() != nil {
+		return nil, "", ctx.Err()
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, "", errPublishTimeout
+	}
 	var sent struct{ Published, Lost bool }
 	if err != nil || json.Unmarshal(reply, &sent) != nil || !sent.Published {
-		return nil, "", errors.New("transport publisher unavailable or packet rejected")
+		return nil, "", errPublish
 	}
 	if sent.Lost {
 		return data, "direct-slot-lost", nil
@@ -38,19 +95,23 @@ func route(ctx context.Context, pair RelayPair, data json.RawMessage) (json.RawM
 	req, _ := json.Marshal(map[string]any{"group": header.Group, "origin": header.Node, "first": header.Packets[0].Body.Batch, "last": header.Packets[len(header.Packets)-1].Body.Batch})
 	for attempt := 0; attempt < 12; attempt++ {
 		got, err := exchange(relayCtx, pair.Receiver, "pull", req, nil)
+		if ctx.Err() != nil {
+			return nil, "", ctx.Err()
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return readTimeout(ctx, data)
+		}
 		var block struct {
 			Transport bool
-			Packets   []receivedPacket
+			Packets   *[]receivedPacket
 		}
-		if err != nil || json.Unmarshal(got, &block) != nil || !block.Transport {
-			return nil, "", errors.New("transport subscriber unavailable")
+		if err != nil || json.Unmarshal(got, &block) != nil || !block.Transport || block.Packets == nil {
+			return nil, "", errPull
 		}
-		if len(block.Packets) == len(header.Packets) {
-			for j, p := range block.Packets {
-				if p.Digest != header.Packets[j].Digest || p.Body.Batch != header.Packets[j].Body.Batch {
-					return nil, "", errors.New("transport returned a different packet")
-				}
-			}
+		if !matchesPublished(header.Packets, *block.Packets) {
+			return nil, "", errMismatch
+		}
+		if len(*block.Packets) == len(header.Packets) {
 			// Use the published receiver-independent payload plus the current
 			// group, schema and addressee. receive.sql verifies each body.
 			var src, dst map[string]json.RawMessage
@@ -63,7 +124,7 @@ func route(ctx context.Context, pair RelayPair, data json.RawMessage) (json.RawM
 		}
 		select {
 		case <-relayCtx.Done():
-			return nil, "", relayCtx.Err()
+			return readTimeout(ctx, data)
 		case <-time.After(150 * time.Millisecond):
 		}
 	}

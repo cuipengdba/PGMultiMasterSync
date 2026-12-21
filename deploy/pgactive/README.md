@@ -38,8 +38,11 @@ pgmms run --peers @a,@b,@c --via @ta,@tb,@tc --once
 | `pgactive` | 从接收方传输库读到预期事务包，已核对摘要 |
 | `direct-slot-lost` | 发布侧检测到本库 pgactive 槽失效，保守地对该来源使用业务日志直传 |
 | `direct-lag` | 等待期间未收齐传输包，使用业务日志直传 |
+| `direct-read-timeout` | 发布已确认，读取超出传输时限，改走同一业务收件箱直传。上层任务取消时停止投递 |
 | `direct` | 未配置传输库 |
 | `retry` | 某对数据库访问失败或校验不通过，本轮该对未完成 |
+
+传输库读取通过 PG18 的 `psql` 绑定参数在只读事务内完成。未确认发布时，不把超时视作已投递。`reason` 为 `relay-publish-timeout` 时请保留原始事务并让下一轮按原批次重试。`relay-publish`、`relay-read` 表示发布或读取未通过校验。`relay-mismatch` 表示部分或全部返回批次与发送端不符，停止该方向投递并排查映射和历史。任意一页直传都会保留直传标记，不能据此将待建通道切为健康状态。
 
 ## 在隔离容器复现
 
@@ -60,6 +63,21 @@ tar czf pgactive-test.tgz -C "$stage" usr
 ```
 
 在 PGMultiMasterSync 源码根目录运行 `make relay-test PGACTIVE_BUNDLE=/path/to/pgactive-test.tgz`。测试容器使用 `--network none` 和临时目录。只在容器内的专用库缩小 WAL 保留量、停止 TC、切换 WAL 并触发检查点。脚本要求读到真实的 `lost` 与 `wal_removed`。
+
+## 可选的 pgactive 断线补丁
+
+仅用于 2.1.10 对应提交的源码副本。补丁针对连接断开后仍向操作系统登记旧文件描述符的问题。它保留 pgactive 的异常退出与后台重连机制。它不会延长超时、关闭刷盘或阻止连接断开。未在已运行的实例上替换动态库。
+
+从 PGMultiMasterSync 根目录执行下列命令，再进入 `$export_dir` 按上节步骤编译。先用原版扩展归档运行 `make timeout-reference PGACTIVE_BUNDLE=/path/to/original.tgz`，再用修订版归档运行 `make timeout-test PGACTIVE_BUNDLE=/path/to/patched.tgz`。两项均会在一次性容器内暂停应用进程和立即关闭发送端测试实例，不能用于业务数据库。
+
+```bash
+set -euo pipefail
+export_dir=$(mktemp -d)
+git -C /path/to/pgactive archive c3829ddb81c8c8e927b6e5a0baba3b1a016fcb52 | tar xf - -C "$export_dir"
+bash deploy/pgactive/patches/apply.sh "$export_dir"
+```
+
+脚本核对修改前后文件的 SHA-256。未知版本会中止，重复应用已核验的补丁不会二次修改。参阅[断线对照记录](../../docs/acceptance/relay-timeout.md)及上游 [LICENSE](patches/LICENSE) 和 [NOTICE](patches/NOTICE)。
 
 ## 本轮结果与边界
 
