@@ -174,12 +174,13 @@ func (h hello) idleFor(target hello) bool {
 }
 
 type delivery struct {
-	unresolved   int
-	Path         string `json:"path,omitempty"`
-	Source       string `json:"source"`
-	Target       string `json:"target"`
-	Transactions int64  `json:"transactions"`
-	RelayPolls   int    `json:"relay_polls,omitempty"`
+	unresolved     int
+	Path           string `json:"path,omitempty"`
+	Source         string `json:"source"`
+	Target         string `json:"target"`
+	Transactions   int64  `json:"transactions"`
+	RelayPolls     int    `json:"relay_polls,omitempty"`
+	PublishRetries int    `json:"publish_retries,omitempty"`
 }
 type Result struct {
 	OK         bool       `json:"ok"`

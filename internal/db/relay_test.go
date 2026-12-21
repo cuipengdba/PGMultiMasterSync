@@ -2,10 +2,66 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 )
+
+func TestAmbiguousPublishRetry(t *testing.T) {
+	for _, tc := range []struct {
+		first, second, want error
+		attempts            int
+	}{
+		{errPublishTimeout, nil, nil, 2},
+		{errPublishTimeout, errPublishTimeout, errPublishTimeout, 2},
+		{errPublishTimeout, errPublish, errPublish, 2},
+		{errPublish, nil, errPublish, 1},
+		{errPull, nil, errPull, 1},
+		{errMismatch, nil, errMismatch, 1},
+		{context.DeadlineExceeded, nil, context.DeadlineExceeded, 1},
+	} {
+		d := delivery{}
+		calls := 0
+		_, _, err := d.retryPublication(context.Background(), func() (json.RawMessage, string, error) {
+			calls++
+			if calls == 1 {
+				return nil, "", tc.first
+			}
+			return nil, "", tc.second
+		})
+		if calls != tc.attempts || d.PublishRetries != tc.attempts-1 || !errors.Is(err, tc.want) {
+			t.Fatalf("first %v second %v got %d attempts and %v", tc.first, tc.second, calls, err)
+		}
+	}
+}
+
+func TestPublicationBudgetAndCancellation(t *testing.T) {
+	d := delivery{}
+	calls := 0
+	timeout := func() (json.RawMessage, string, error) {
+		calls++
+		return nil, "", errPublishTimeout
+	}
+	for range 2 {
+		if _, _, err := d.retryPublication(context.Background(), timeout); !errors.Is(err, errPublishTimeout) {
+			t.Fatal("unconfirmed delivery")
+		}
+	}
+	if calls != 3 || d.PublishRetries != 1 {
+		t.Fatal("a second page received another retry")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d = delivery{}
+	_, _, err := d.retryPublication(ctx, func() (json.RawMessage, string, error) {
+		cancel()
+		return timeout()
+	})
+	if !errors.Is(err, context.Canceled) || calls != 4 || d.PublishRetries != 0 {
+		t.Fatal("caller cancellation was retried")
+	}
+}
 
 func TestPollDelay(t *testing.T) {
 	for _, tc := range []struct {

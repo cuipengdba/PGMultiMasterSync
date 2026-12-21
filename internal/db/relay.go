@@ -80,6 +80,32 @@ func (d *delivery) route(ctx context.Context, pair RelayPair, data json.RawMessa
 	if pair.Sender == "" && pair.Receiver == "" {
 		return data, "direct", nil
 	}
+	return d.retryPublication(ctx, func() (json.RawMessage, string, error) {
+		// Retry exactly the same sealed bytes on the same pair. Never
+		// re-export, reseal or acknowledge an ambiguous publication.
+		return d.relayPage(ctx, pair, data)
+	})
+}
+
+// One extra attempt per direction per round, shared by all of its pages.
+// The two-minute pair deadline and caller cancellation still apply.
+func (d *delivery) retryPublication(ctx context.Context, attempt func() (json.RawMessage, string, error)) (json.RawMessage, string, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		data, path, err := attempt()
+		if ctx.Err() != nil {
+			return nil, "", ctx.Err()
+		}
+		if !errors.Is(err, errPublishTimeout) || d.PublishRetries != 0 {
+			return data, path, err
+		}
+		d.PublishRetries++
+	}
+}
+
+func (d *delivery) relayPage(ctx context.Context, pair RelayPair, data json.RawMessage) (json.RawMessage, string, error) {
 	var header struct {
 		Node, Group string
 		Packets     []receivedPacket

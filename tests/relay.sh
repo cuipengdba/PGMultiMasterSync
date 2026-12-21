@@ -155,7 +155,11 @@ cat >delay/psql <<'WRAP'
 #!/usr/bin/env bash
 set -euo pipefail
 cat >delayed.sql
-if [[ $DELAY == publish ]] && grep -q 'INSERT INTO pgmms_relay.packets' delayed.sql; then
+if [[ $DELAY == publish* ]] && grep -q 'INSERT INTO pgmms_relay.packets' delayed.sql; then
+    sha256sum delayed.sql >>"$DELAY.attempts"
+    if [[ $DELAY == publish_once && $(wc -l <"$DELAY.attempts") == 2 ]]; then
+        exec "$ORIGINAL_PSQL" "$@" <delayed.sql
+    fi
     "$ORIGINAL_PSQL" "$@" <delayed.sql >/dev/null
     exec sleep 24
 fi
@@ -171,6 +175,7 @@ sql a "UPDATE items SET note='delayed' WHERE id=42"
 pair(){ PATH="$root/delay:$PATH" DELAY="$1" "$bin" run --once --peers @a,@b --via @ta,@tb; }
 if pair publish >retry.json; then exit 1; fi
 grep -q '"reason":"relay-publish-timeout"' retry.json
+[[ $(wc -l <publish.attempts) == 2 && $(sort -u publish.attempts | wc -l) == 1 ]]
 [[ $(sql b "SELECT note='during outage' FROM items WHERE id=42") == t ]]
 pair pull >fallback.json
 grep -q '"path":"direct-read-timeout"' fallback.json
@@ -179,6 +184,21 @@ report=$(pump)
 [[ $(grep -o '"path":"pgactive"' <<<"$report" | wc -l) == 1 ]]
 [[ $(sql c "SELECT note='delayed' FROM items WHERE id=42") == t ]]
 echo 'PASS: ambiguous publish retried, read-only polling, confirmed read timeout fallback and no duplicate'
+before=$(sql b 'SELECT count(*) FROM pgmms.packets')
+before_relay=$(sql ta 'SELECT count(*) FROM pgmms_relay.packets')
+sql a "UPDATE items SET note='reconfirmed' WHERE id=42"
+pair publish_once >reconfirmed.json
+cat reconfirmed.json
+grep -q '"path":"pgactive"' reconfirmed.json
+grep -q '"publish_retries":1' reconfirmed.json
+[[ $(wc -l <publish_once.attempts) == 2 && $(sort -u publish_once.attempts | wc -l) == 1 ]]
+[[ $(sql b "SELECT note='reconfirmed' FROM items WHERE id=42") == t ]]
+[[ $(sql b 'SELECT count(*) FROM pgmms.packets') == "$((before+1))" ]]
+[[ $(sql ta 'SELECT count(*) FROM pgmms_relay.packets') == "$((before_relay+1))" ]]
+report=$(pump)
+[[ $(grep -o '"path":"pgactive"' <<<"$report" | wc -l) == 1 ]]
+[[ $(sql c "SELECT note='reconfirmed' FROM items WHERE id=42") == t ]]
+echo 'PASS: lost first publish receipt retried with identical input and one relay row'
 # A SHARE lock on the receiving relay blocks apply, but not ordinary
 # reads. Release it only after confirming the writer is actually queued.
 lag_test(){

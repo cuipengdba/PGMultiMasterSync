@@ -170,7 +170,22 @@ for p in 17401 17402 17403; do
     [[ $(relay 2 "$p" "SELECT count(*) FROM pgmms_relay.packets WHERE body ? 'decision'") == 1 ]]
 done
 [[ $(cat "$base/state") == 'pgmms-v1 active 2' ]]
+echo 'PASS: a single decision reached both peers over the rebuilt pgactive group'
+
+# A concurrent write on C after review must survive a stale decision.
+sql a "UPDATE items SET note='second-a' WHERE id=2"
+sql b "UPDATE items SET note='second-b' WHERE id=2"
+reject once
+"$PGMMS" conflicts --db @a >second.json
+second=$(grep -oE '"id": *"[a-f0-9]{64}"' second.json | cut -d'"' -f4)
+[[ $second =~ ^[a-f0-9]{64}$ ]]
+sql c "UPDATE items SET note='newer-c' WHERE id=2"
+"$PGMMS" resolve --db @a --conflict "$second" --keep B
+reject once
+[[ $(sql c "SELECT note FROM items WHERE id=2") == newer-c ]]
+[[ $(sql c "SELECT count(*) FROM pgmms.packets WHERE body ? 'decision' AND state='conflict' AND reason='decision no longer matches branches'") == 1 ]]
+[[ $(sql c "SELECT count(*) FROM pgmms.replaying") == 0 ]]
+echo 'PASS: stale decision quarantined at the receiver, newer local write retained'
 bash "$manager" stop "$base"
 for n in ta tb tc; do [[ ! -e $base/g2/$n/postmaster.pid ]]; done
 [[ $(business) == "$identity" ]]
-echo 'PASS: a single decision reached both peers over the rebuilt pgactive group'

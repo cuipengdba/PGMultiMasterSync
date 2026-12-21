@@ -41,6 +41,8 @@ The previous soak stopped at round three because one delivery fell back to direc
 
 ## Disconnect regression
 
+In v0.4 development builds a missing publish acknowledgement triggers one retry of the identical sealed bytes on the same publisher. Each direction has one extra attempt per round across all pages. Successful delivery reports `publish_retries` when used. Each attempt shares a twelve-second window between publication and reads, subject to the original pair and caller deadlines. A second timeout still reports `relay-publish-timeout`. A rejected publication, mismatched packet or caller cancellation does not trigger this retry.
+
 The [optional patch](../../deploy/pgactive/patches/apply.sh) applies to a disposable source export of pgactive commit `c3829ddb81c8c8e927b6e5a0baba3b1a016fcb52`. Run it with Bash and the export directory as its only argument, before building pgactive. The script verifies the file before and after applying the change. Keep the upstream [license](../../deploy/pgactive/patches/LICENSE) and [notice](../../deploy/pgactive/patches/NOTICE). Run `make timeout-reference PGACTIVE_BUNDLE=/path/to/original.tgz` and `make timeout-test PGACTIVE_BUNDLE=/path/to/patched.tgz` in the project root. Both targets use disposable offline containers. See [results and limitations](../acceptance/relay-timeout.md).
 
 The patch checks libpq input errors and the socket before waiting again. A broken connection still requires worker recovery. Relay reads now use a read-only transaction. A confirmed publish followed by a read timeout can use `direct-read-timeout`. An unconfirmed publish reports `relay-publish-timeout` and retries the original batch. Mismatched packets, including partial replies, block delivery.
