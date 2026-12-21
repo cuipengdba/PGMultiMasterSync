@@ -1,0 +1,13 @@
+/bin/
+/dist/
+/pgmms
+/pgmms.exe
+*.test
+*.out
+.env
+.env.*
+*.pem
+*.key
+.pgpass
+.idea/
+.vscode/

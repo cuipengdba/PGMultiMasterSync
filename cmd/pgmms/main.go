@@ -1,0 +1,116 @@
+// pgmms manages PostgreSQL 18 change capture.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/cuipengdba/PGMultiMasterSync/internal/db"
+)
+
+const version = "0.1.0-dev"
+const help = `PGMultiMasterSync | 本地事务捕获
+
+  pgmms doctor --db shop [--table public.items]
+  pgmms init   --db shop --node A --table public.items
+  pgmms status --db shop
+  pgmms version
+
+使用 psql 和标准 PGHOST、PGPORT、PGUSER、PGPASSFILE 连接参数。
+init 会安装本地日志和触发器。当前开发版尚不发送数据。`
+
+var (
+	dbName    = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_-]{0,62}$`)
+	nodeName  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$`)
+	qualified = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$`)
+)
+
+func parse(args []string) (db.Request, error) {
+	r := db.Request{Command: args[0]}
+	f := flag.NewFlagSet("pgmms "+r.Command, flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	f.StringVar(&r.Database, "db", "", "database")
+	if r.Command == "init" || r.Command == "doctor" {
+		f.StringVar(&r.Table, "table", "", "schema.table")
+	}
+	if r.Command == "init" {
+		f.StringVar(&r.Node, "node", "", "node name")
+	}
+	if err := f.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return r, flag.ErrHelp
+		}
+		return r, errors.New("不支持的参数或缺少参数值，请查看 pgmms help")
+	}
+	if f.NArg() != 0 {
+		return r, errors.New("存在多余参数，请查看 pgmms help")
+	}
+	if !dbName.MatchString(r.Database) {
+		return r, errors.New("--db 需要简单数据库名，不接受连接串")
+	}
+	if r.Command == "init" && !nodeName.MatchString(r.Node) {
+		return r, errors.New("--node 需要 1 至 63 位节点名称，以字母或数字开头")
+	}
+	if r.Table != "" || r.Command == "init" {
+		schema, _, _ := strings.Cut(r.Table, ".")
+		if !qualified.MatchString(r.Table) || strings.HasPrefix(schema, "pg_") || schema == "pgactive" || schema == "pgmms" || schema == "information_schema" {
+			return r, errors.New("--table 需要小写、带业务模式的表名，例如 public.items")
+		}
+	}
+	return r, nil
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stdout, help)
+		return 0
+	}
+	switch args[0] {
+	case "help", "-h", "--help":
+		fmt.Fprintln(stdout, help)
+		return 0
+	case "version", "--version":
+		fmt.Fprintln(stdout, "pgmms", version)
+		return 0
+	case "doctor", "init", "status":
+	default:
+		fmt.Fprintln(stderr, "未知命令，请查看 pgmms help")
+		return 2
+	}
+	r, err := parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(stdout, help)
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	result, ok, err := db.Execute(ctx, r)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stdout, string(result))
+	if !ok {
+		return 1
+	}
+	return 0
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}

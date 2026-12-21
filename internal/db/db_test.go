@@ -1,0 +1,41 @@
+package db
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+)
+
+func TestPSQLInvocation(t *testing.T) {
+	r := Request{Command: "init", Node: "A", Database: "shop", Table: "public.test"}
+	args := arguments(r)
+	for _, a := range []string{"-X", "-w", "ON_ERROR_STOP=1", "table=public.test", "node=A", "shop", "-"} {
+		if !slices.Contains(args, a) {
+			t.Errorf("missing %s", a)
+		}
+	}
+	for _, name := range []string{"init", "doctor", "status"} {
+		if b, e := queries.ReadFile("sql/" + name + ".sql"); e != nil || len(b) == 0 {
+			t.Errorf("missing SQL for %s", name)
+		}
+	}
+}
+func TestDecode(t *testing.T) {
+	for _, tc := range []struct {
+		command, reply string
+		ok, malformed  bool
+	}{
+		{"init", `{"initialized":false}`, true, false},
+		{"init", `{"initialized":true}`, true, false},
+		{"doctor", `{"ok":false}`, false, false},
+		{"status", `{"ok":true}`, true, false},
+		{"init", `{}`, false, true},
+		{"status", `{"ok":null}`, false, true},
+		{"doctor", "not JSON", false, true},
+	} {
+		b, ok, e := decode(tc.command, []byte(tc.reply))
+		if ok != tc.ok || (e != nil) != tc.malformed || (e == nil && !json.Valid(b)) {
+			t.Errorf("%+v: result=%s ok=%v err=%v", tc, string(b), ok, e)
+		}
+	}
+}
