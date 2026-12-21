@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Three clean, dedicated lab databases. No business database or credentials
+# in command-line arguments. Stop on the first discrepancy or scheduling gap.
+set -euo pipefail
+umask 077
+duration=${SOAK_SECONDS:-259200}
+interval=${SOAK_INTERVAL:-60}
+[[ $duration =~ ^[1-9][0-9]*$ && $interval =~ ^[1-9][0-9]*$ ]] || exit 2
+(( interval>=5 && interval<=300 )) || exit 2
+export PGCONNECT_TIMEOUT=5
+: "${PGSERVICEFILE:?provide a dedicated lab service file}"
+: "${PGPASSFILE:?provide a lab password file}"
+BIN=$(command -v pgmms)
+hash=$(sha256sum "$BIN" | cut -d' ' -f1)
+db(){ psql -X -w -qAt -v ON_ERROR_STOP=1 -d "service=soak_$1" -c "$2"; }
+echo "version=$("$BIN" version) binary=$hash duration=$duration interval=$interval"
+declare -A ids
+for n in a b c; do
+    [[ $(db "$n" 'SELECT current_database()') == pgmms_soak ]]
+    [[ $(db "$n" "SELECT NOT EXISTS (SELECT FROM pg_namespace WHERE nspname='pgmms') AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind IN ('r','p','v','m','S','f'))") == t ]]
+    id=$(db "$n" 'SELECT system_identifier FROM pg_control_system()')
+    [[ $id =~ ^[0-9]+$ && ! -v ids[$id] ]]
+    ids[$id]=$n
+    echo "guest=$n postgres=$(db "$n" 'SHOW server_version') cluster=$id"
+done
+db a 'CREATE TABLE public.probes(site text, seq bigint, value text NOT NULL, PRIMARY KEY(site,seq))'
+"$BIN" init --db @soak_a --node A --table public.probes
+for n in b c; do
+    "$BIN" invite --db @soak_a | "$BIN" join --db "@soak_$n" --from @soak_a --node "${n^^}"
+done
+reconcile(){ timeout 100 "$BIN" run --peers @soak_a,@soak_b,@soak_c --once > round.json; }
+reconcile
+start=$SECONDS
+last=$start
+round=0
+trap 'rc=$?; echo "finish=$(date -u +%FT%TZ) seconds=$((SECONDS-start)) rounds=$round exit=$rc"' EXIT
+echo "start=$(date -u +%FT%TZ)"
+while true; do
+    now=$SECONDS
+    (( now-last<=interval+120 )) || { echo "sampling gap"; exit 1; }
+    last=$now
+    round=$((round+1))
+    for n in a b c; do
+        db "$n" "BEGIN;
+          INSERT INTO probes VALUES('$n',$round,'initial'),('$n',-$round,'temporary');
+          UPDATE probes SET value=md5(site || seq::text) WHERE site='$n' AND seq=$round;
+          DELETE FROM probes WHERE site='$n' AND seq=-$round;
+          COMMIT;"
+    done
+    reconcile
+    digest=''
+    for n in a b c; do
+        state=$(db "$n" "SELECT count(*), count(*) FILTER (WHERE site NOT IN ('a','b','c') OR seq NOT BETWEEN 1 AND $round OR value<>md5(site||seq::text)),
+           (SELECT count(*) FROM pgmms.packets WHERE state<>'applied'),
+           (SELECT count(*) FROM pgmms.packets), (SELECT count(*) FROM pgmms.outbox),
+           md5(string_agg(site||seq::text||value,chr(10) ORDER BY site,seq)) FROM probes")
+        want="$((round*3))|0|0|$((round*3))|$((round*4))|"
+        if [[ $state != "$want"* || ( -n $digest && $state != "$digest" ) ]]; then
+            echo "divergence round=$round guest=$n state=$state"
+            exit 1
+        fi
+        digest=$state
+    done
+    echo "utc=$(date -u +%FT%TZ) round=$round elapsed=$((SECONDS-start)) round_s=$((SECONDS-now)) state=$digest"
+    if (( SECONDS-start>=duration ));then break;fi
+    delay=$((interval-(SECONDS-now)))
+    if ((delay>0));then sleep "$delay";fi
+done
+[[ $(sha256sum "$BIN" | cut -d' ' -f1) == "$hash" ]]
+echo 'PASS: configured duration and data checks complete'
