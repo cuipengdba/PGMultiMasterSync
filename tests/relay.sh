@@ -13,6 +13,10 @@ cleanup(){
     rc=$?
     trap - EXIT
     set +e
+    if [[ -n ${worker:-} ]]; then
+        kill -TERM "$worker" 2>/dev/null
+        wait "$worker" 2>/dev/null
+    fi
     for n in tc tb ta c b a; do
         [[ ! -e "$n/postmaster.pid" ]] || pg_ctl -D "$n" -m immediate -w stop >/dev/null || rc=1
         if ((rc)) && [[ -e $n.log ]]; then grep -E 'ERROR|FATAL|PANIC' "$n.log"| cut -c1-160|tail -4; fi
@@ -83,12 +87,64 @@ for n in a b c; do
     [[ $(sql "t$n" "SELECT count(*) FROM pgmms_relay.packets") == 3 ]]
 done
 echo 'PASS: six business directions delivered via pgactive, no recapture'
+# Stop both C instances. Only the long-running worker may deliver the
+# backlog. Keep the original directories, identity and group membership.
+identity=$(sql c 'SELECT node_id,group_id FROM pgmms.node,pgmms.mesh')
+echo "T01 before=$identity"
+pg_ctl -D c -m fast -w stop >/dev/null
+pg_ctl -D tc -m fast -w stop >/dev/null
+for n in a b; do
+    first=20001
+    if [[ $n == b ]]; then first=25001; fi
+    sql "$n" "BEGIN;
+        INSERT INTO items SELECT i,'$n' FROM generate_series($first,$first+4999) AS i;
+        UPDATE items SET note='updated-$n' WHERE id=$first;
+        DELETE FROM items WHERE id=$first+1;
+        COMMIT;"
+done
+"$bin" run --peers @a,@b,@c --via @ta,@tb,@tc --interval 1s >worker.log &
+worker=$!
+for _ in {1..100}; do
+    grep -q '"retry"' worker.log && break
+    kill -0 "$worker"
+    sleep 1
+done
+grep -q '"retry"' worker.log
+for n in a b; do [[ $(sql "$n" 'SELECT count(*) FROM items WHERE id>20000') == 9998 ]]; done
+start tc
+start c
+for _ in {1..180}; do
+    if [[ $(sql c 'SELECT count(*) FROM items WHERE id>20000') == 9998 ]] &&
+        grep -q '"left":"@b","right":"@c","state":"ok"' worker.log; then break; fi
+    kill -0 "$worker"
+    sleep 1
+done
+kill -TERM "$worker"
+wait "$worker"
+worker=''
+[[ $(grep -o '"path":"pgactive"' worker.log | wc -l) == 4 ]]
+if grep -q '"path":"direct' worker.log; then exit 1; fi
+[[ $(sql c 'SELECT node_id,group_id FROM pgmms.node,pgmms.mesh') == "$identity" ]]
+digest=''
+for n in a b c; do
+    state=$(sql "$n" "SELECT count(*),count(*) FILTER (WHERE id IN (20002,25002)),
+        count(*) FILTER (WHERE (id,note) IN ((20001,'updated-a'),(25001,'updated-b'))),
+        (SELECT count(*) FROM pgmms.packets),(SELECT count(*) FROM pgmms.packets WHERE state<>'applied'),
+        md5(string_agg(to_jsonb(i)::text,chr(10) ORDER BY id)) FROM items i")
+    [[ $state == '10001|0|2|5|0|'* && ( -z $digest || $digest == "$state" ) ]]
+    digest=$state
+    expected=5003
+    if [[ $n == c ]]; then expected=1; fi
+    [[ $(sql "$n" 'SELECT count(*) FROM pgmms.outbox') == "$expected" ]]
+    echo "T01 guest=$n state=$state outbox=$expected"
+done
+echo 'PASS: pgactive worker caught up 10,000 inserts, updates and deletes after C restarted'
 pg_ctl -D tc -m fast -w stop >/dev/null
 sql a "INSERT INTO items VALUES(42,'during outage')"
 sql c "INSERT INTO items VALUES(43,'local-only')"
 start tc
 pump
-for n in a b c; do [[ $(sql "$n" 'SELECT count(*) FROM items') == 5 ]]; done
+for n in a b c; do [[ $(sql "$n" 'SELECT count(*) FROM items') == 10003 ]]; done
 echo 'PASS: relay restart and changes made on both sides'
 # Only this disposable transport cluster has a small slot retention budget.
 # Leave C's business cluster writable, stop its transport, force WAL removal
@@ -110,13 +166,14 @@ done
 ((lost>0))
 sql ta "SELECT slot_name,wal_status,invalidation_reason FROM pg_replication_slots WHERE plugin='pgactive'"
 sql a "INSERT INTO items VALUES(52,'lost slot'); UPDATE items SET note='a' WHERE id=42"
-sql c "INSERT INTO items VALUES(53,'isolated'); DELETE FROM items WHERE id=43"
+sql c "INSERT INTO items VALUES(53,'isolated'); UPDATE items SET note='c-offline' WHERE id=17303; DELETE FROM items WHERE id=43"
 start tc
 report=$(pump)
 echo "$report"
 grep -q '"path":"direct-slot-lost"' <<<"$report"
 for n in a b c; do
-    [[ $(sql "$n" "SELECT count(*)=6 AND count(*) FILTER(WHERE id IN (52,53))=2 AND bool_and(id<>43) FROM items") == t ]]
+    [[ $(sql "$n" "SELECT count(*)=10004 AND count(*) FILTER(WHERE id IN (52,53))=2 AND bool_and(id<>43) FROM items") == t ]]
+    [[ $(sql "$n" "SELECT note='c-offline' FROM items WHERE id=17303") == t ]]
     [[ $(sql "$n" "SELECT note='a' FROM items WHERE id=42") == t ]]
     [[ $(sql "$n" "SELECT count(*) FROM pgmms.packets WHERE state<>'applied'") == 0 ]]
 done

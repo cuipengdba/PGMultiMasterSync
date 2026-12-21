@@ -11,7 +11,7 @@
 
 - [三台 Ubuntu 来宾停库记录](acceptance/three-guests.md)记录直传环境下的新增、更新、删除和自动追赶。
 - [v0.2.0 长测中断与补传](acceptance/three-guests.md#长测中断与补传)记录第六轮超时和恢复结果。这次未通过 72 小时验收。
-- [独立传输实例实验](../deploy/pgactive/README.md)记录六向 pgactive 复制及复制槽失效后的补传。
+- [独立传输实例实验](../deploy/pgactive/README.md#本轮结果与边界)记录六向 pgactive 复制、T01 容器内停库追赶与 T02 复制槽失效后的补传。三台来宾上的传输实例和重建切回仍待验证。
 - [持续运行脚本](../tests/soak.sh)默认运行 72 小时，退出前逐轮核对每个来源的行与事务包。短测和旧版基线均不计作正式版验收。
 
 ## 正式版门槛
