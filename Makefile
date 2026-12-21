@@ -24,15 +24,15 @@ package:
 	bash scripts/package.sh
 
 
-.PHONY: relay-test
-relay-test:
+.PHONY: relay-test managed-test
+relay-test managed-test:
 	test -n "$(PGACTIVE_BUNDLE)" && test -f "$(PGACTIVE_BUNDLE)"
 	mkdir -p bin
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms-linux-amd64 ./cmd/pgmms
 	docker run --rm --platform linux/amd64 --network none --shm-size=256m \
-	  --tmpfs /tmp:rw,exec,size=2200m,mode=1777 \
+	  --tmpfs /tmp:rw,exec,size=2800m,mode=1777 \
 	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-linux-amd64,target=/opt/pgmms,readonly" \
 	  --mount "type=bind,source=$(abspath $(PGACTIVE_BUNDLE)),target=/input/pgactive.tgz,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/deploy/pgactive,target=/code/deploy/pgactive,readonly" \
-	  --mount "type=bind,source=$(CURDIR)/tests/relay.sh,target=/opt/relay.sh,readonly" \
-	  --entrypoint bash $(PG_IMAGE) -ec 'tar xzf /input/pgactive.tgz -C /; exec gosu postgres timeout 550 bash /opt/relay.sh'
+	  --mount "type=bind,source=$(CURDIR)/tests,target=/code/tests,readonly" \
+	  --entrypoint bash $(PG_IMAGE) -ec 'tar xzf /input/pgactive.tgz -C /; exec gosu postgres timeout 620 bash /code/tests/$(patsubst %-test,%,$@).sh'

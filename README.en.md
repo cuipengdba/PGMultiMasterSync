@@ -19,7 +19,7 @@ Bootstrap an empty peer from a consistent snapshot. Write on either side, exchan
 
 ## In development · v0.3
 
-The optional [pgactive relay](deploy/pgactive/README.md) uses separate transport instances. Six directions and a real WAL removal event were tested in a disposable container. Automatic relay rebuild is still pending. The downloadable v0.2.0 preview uses direct transport only.
+The development branch includes [managed pgactive relays](docs/en/README.md#transport-tests). A single Linux controller hosts three separate relay clusters. The recovery test covers real WAL removal, direct catch-up, replacement of all three relays and six verified directions after cutover. The downloadable v0.2.0 preview uses direct transport only.
 
 ## Quick start
 

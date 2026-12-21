@@ -14,8 +14,18 @@ export PGCONNECT_TIMEOUT=5
 : "${PGPASSFILE:?provide a lab password file}"
 BIN=$(command -v pgmms)
 hash=$(sha256sum "$BIN" | cut -d' ' -f1)
+relay_dir=${SOAK_RELAY_DIR:-}
+route=direct
+if [[ -n $relay_dir ]]; then
+    [[ $relay_dir == /* && ! -e $relay_dir && ! -L $relay_dir ]] || exit 2
+    manager=$(cd "$(dirname "$0")/../deploy/pgactive" && pwd)/managed.sh
+    relay_hash=$(sha256sum "$manager" "$(dirname "$manager")/relay.sql")
+    printf '%s\n' "$relay_hash"
+    export PGMMS="$BIN" PGMMS_PEERS=@soak_a,@soak_b,@soak_c
+    route=pgactive
+fi
 db(){ psql -X -w -qAt -v ON_ERROR_STOP=1 -d "service=soak_$1" -c "$2"; }
-echo "version=$("$BIN" version) binary=$hash duration=$duration interval=$interval database=$database"
+echo "version=$("$BIN" version) binary=$hash duration=$duration interval=$interval database=$database route=$route"
 io_total(){
     if [[ -r /proc/pressure/io ]]; then
         awk '/^full /{sub(/^total=/,"",$NF);print $NF}' /proc/pressure/io
@@ -42,7 +52,26 @@ db a 'CREATE TABLE public.probes(site text, seq bigint, value text NOT NULL, PRI
 for n in b c; do
     "$BIN" invite --db @soak_a | "$BIN" join --db "@soak_$n" --from @soak_a --node "${n^^}"
 done
-reconcile(){ timeout 100 "$BIN" run --peers @soak_a,@soak_b,@soak_c --once > round.json; }
+if [[ -n $relay_dir ]]; then
+    # Provisioning creates three data directories before the clock starts.
+    # Keep the same 100-second sync budget for the warm-up and every sample.
+    phase=provision
+    timeout 600 bash "$manager" once "$relay_dir" >provision.json
+    [[ $(cat "$relay_dir/state") == 'pgmms-v1 active 1' ]]
+fi
+phase=warmup
+reconcile(){
+    if [[ -n $relay_dir ]]; then
+        timeout 100 bash "$manager" once "$relay_dir" >round.json
+    else
+        timeout 100 "$BIN" run --peers @soak_a,@soak_b,@soak_c --once >round.json
+    fi
+    if ((round>0)); then
+        local count
+        count=$(grep -o "\"path\":\"$route\"" round.json | wc -l || :)
+        [[ $count == 6 ]] || { echo "unexpected route round=$round expected=$route paths=$count"; exit 1; }
+    fi
+}
 reconcile
 start=$SECONDS
 last=$start
@@ -87,5 +116,8 @@ while true; do
 done
 phase=checksum
 [[ $(sha256sum "$BIN" | cut -d' ' -f1) == "$hash" ]]
+if [[ -n $relay_dir ]]; then
+    [[ $(sha256sum "$manager" "$(dirname "$manager")/relay.sql") == "$relay_hash" ]]
+fi
 phase=complete
 echo 'PASS: configured duration and data checks complete'

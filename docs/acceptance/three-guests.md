@@ -42,3 +42,21 @@ v0.2.0 只能作为直传基线。正式候选版本还需单独通过持续运�
 | [原始采样脚本](https://github.com/cuipengdba/PGMultiMasterSync/blob/ff6c53dd86897672421e69bc211522dee356e3aa/tests/soak.sh) | `8f9da2c05acac91cf0cf4694671853e892046b5d650fbdba9971fec1d491ea68` |
 
 后续采样保留原超时和间隔要求。在日志中查找 `phase`、`sync_s` 和 `round_s`，再看 `round.json` 中各连接对的 `elapsed_ms`。如系统提供 Linux PSI，`io_full_us` 为控制端自开机起所有非空闲任务同时等待 I/O 的累计微秒数。两次取值的差只能辅助排查，无法单独定位故障。
+
+## 开发版第五轮中断
+
+提交 [959f86e](https://github.com/cuipengdba/PGMultiMasterSync/commit/959f86e7631beafd4853b1661a2035fae9c183ca) 的直传测试从 2026-12-21 12:08:01 UTC 运行到 12:14:59 UTC。对 A、B、C 使用新的专库。前四轮通过，第五轮在同步阶段以 124 退出。A 与 B 的同步耗时 66,984 毫秒，A 与 C 在 33,013 毫秒后被中断。最后一次成功采样至退出相隔 191 秒，控制机的 PSI 全部非空闲任务等待 I/O 的累计时间增加约 169.6 秒。该数据反映了严重的 I/O 等待，单凭它无法判断具体原因。
+
+三端各有 14 行。A、B 缺 C 的第 5 批，C 缺 B 的第 5 批且本地第 5 笔提交尚未封包。13:46:46 UTC 保存状态后重试，一次补齐三次投递，第二次发送零批。各端均有 15 行、15 个已应用事务包、20 条本地事件、30 个版本，摘要均为 `4b52aa328fc13adeeeabd0e0710dd347`。本次长测失败，恢复成功不改变验收结论。
+
+开发版二进制 SHA-256 为 `cecdbed70343d97f29bd8ac28188485b7090a3fcdebf87d8b9252edeae35f380`，当时的采样脚本为 `81590e7dd019dfa6719f239546c390ebd35bc234db10336f40819d034fe3159e`。
+
+## 托管通道采样
+
+要演练[托管模式](../../deploy/pgactive/README.md)，先按上述方式准备三个不同实例的新空库，再指定一个尚不存在的传输目录。测试前的实例创建最多等待 600 秒，预热和每轮同步仍各限 100 秒。三端写入后，每轮都须有六次 pgactive 投递，直传降级会使本项失败。默认直传测试对应检查六次直传。此处的持续采样仅覆盖正常写入，正式候选还需带故障负载的长测。
+
+```bash
+SOAK_DATABASE=pgmms_soak_030b SOAK_RELAY_DIR="$PWD/relays" bash /path/to/tests/soak.sh
+```
+
+采样结束后保存日志和摘要，确认进程退出，再用 `bash deploy/pgactive/managed.sh stop /absolute/path/to/relays` 关闭专属传输实例。

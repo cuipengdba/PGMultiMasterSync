@@ -6,6 +6,8 @@ trap 'rm -rf -- "$stage"' EXIT
 (cd dist && sha256sum -c SHA256SUMS)
 tar -xzf "dist/$(awk '{print $2}' dist/SHA256SUMS)" -C "$stage"
 grep -qx "commit=$(git rev-parse HEAD)" "$stage/BUILDINFO"
+bash -n "$stage/deploy/pgactive/managed.sh"
+cmp deploy/pgactive/relay.sql "$stage/deploy/pgactive/relay.sql"
 cmp <("$stage/pgmms" version) <(sed -n 's/^version=/pgmms /p' "$stage/BUILDINFO")
 image=$(awk '/^PG_IMAGE /{print $3}' Makefile)
 chmod 755 "$stage"

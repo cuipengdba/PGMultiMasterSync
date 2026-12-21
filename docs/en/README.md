@@ -16,4 +16,17 @@ Only grant DML permissions to writers. Protect the event log as you protect busi
 
 ## Transport tests
 
-The [six-instance test](../../tests/relay.sh) uses three business databases and three pgactive 2.1.10 relays in one isolated Linux container. With C and its relay offline, A and B each inserted 5,000 rows, updated one and deleted one. After restart, the worker delivered the backlog via pgactive with the original C identity. All three nodes had 10,001 rows and matching digests. A separate WAL removal test forced direct recovery, including an insert, an update and a delete originating on C. [Results](../../deploy/pgactive/README.md) cover this container only. Automatic relay rebuild, switching back to pgactive and independent guest testing remain open.
+Use this development build in a disposable Linux environment. Keep pgactive out of the three business databases. The [managed controller](../../deploy/pgactive/managed.sh) creates three private PostgreSQL 18.7 clusters on one machine. It needs pgactive 2.1.10, Bash, GNU coreutils, flock and the PG18 binaries on PATH. Use a dedicated unprivileged Linux account. Configure the [service file](../../configs/pg_service.conf.example) and a 0600 password file. Stop the previous polling process first.
+
+```bash
+export PGSERVICEFILE=/etc/pgmms/pg_service.conf
+export PGPASSFILE=/etc/pgmms/pgpass
+export PGMMS_PEERS=@a,@b,@c
+bash deploy/pgactive/managed.sh run /var/lib/pgmms/relay
+```
+
+Use a writable parent and a new private path. Reserve `pgmms_ta`, `pgmms_tb` and `pgmms_tc` for local peer-authenticated Unix sockets. Keep the founder first and the service order stable. Use `once` for one pass with relays left running, `stop` to shut down those instances or TERM to stop the foreground service. The controller locks its directory and pins the three node identities. If one business database is unreachable, the other two can exchange changes directly. A confirmed `lost / wal_removed` slot triggers direct catch-up. The controller checks retained histories, stops the old clusters, rejects connections to the retired sockets and builds a fresh generation. All six paths must pass probes and business histories must agree before cutover.
+
+[The original relay test](../../tests/relay.sh) covers 10,000 inserts while C is offline. The [managed test](../../tests/managed.sh) also checks real WAL removal, an interrupted rebuild, writes during recovery and switching back to six pgactive paths. Run `make managed-test PGACTIVE_BUNDLE=/path/to/pgactive-test.tgz` with a verified extension archive. See the [acceptance record](../acceptance/managed.md). This preview shares one controller, account and storage failure domain. Retired groups stay on disk. A damaged data directory, ambiguous removal or missing business history requires investigation. There is no distributed credential revocation or automatic takeover.
+
+The three-VM trial recovered the business data and reached generation 2. A later batch fell back to direct delivery during replication timeouts. The next set of writes used all six pgactive paths without intervention. The intermittent worker failure is still under investigation. The release gate remains open.
