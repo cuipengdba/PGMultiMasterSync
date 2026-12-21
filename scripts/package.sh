@@ -10,9 +10,14 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -o "$st
 version=$("$stage/pgmms" version | awk '{print $2}')
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.-]+)?$ ]]
 printf 'version=%s\ncommit=%s\ncompiler=%s\ntarget=linux/amd64\n' "$version" "$commit" "$(go env GOVERSION)" > "$stage/BUILDINFO"
-git archive "$commit" -- '*.md' configs examples deploy | tar xf - -C "$stage"
+git archive "$commit" -- ':/*.md' docs configs examples deploy | tar xf - -C "$stage"
+find "$stage" -type d -exec chmod 755 {} +
+find "$stage" -type f -exec chmod 644 {} +
+chmod 755 "$stage/pgmms" "$stage"/examples/*.sh
+export LC_ALL=C
+mapfile -t entries < <(cd "$stage" && printf '%s\n' *)
 mkdir -p dist
 name="PGMultiMasterSync-$version-linux-amd64.tar.gz"
-tar --sort=name --numeric-owner --owner=0 --group=0 --mtime="@$(git show -s --format=%ct HEAD)" -C "$stage" -czf "dist/$name" .
+tar --sort=name --numeric-owner --owner=0 --group=0 --mtime="@$(git show -s --format=%ct HEAD)" -C "$stage" -czf "dist/$name" "${entries[@]}"
 (cd dist && sha256sum "$name" > SHA256SUMS)
 cat "$stage/BUILDINFO" dist/SHA256SUMS
