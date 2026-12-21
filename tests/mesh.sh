@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# Three independent clusters. No host network, passwords or business data.
+set -euo pipefail
+umask 077
+[[ -f /.dockerenv && $(id -un) == postgres && $(ls /sys/class/net) == lo ]] || exit 64
+bin=${PGMMS:-/opt/pgmms}
+root=$(mktemp -d /tmp/mesh.XXXXXX)
+cd "$root"
+export PGUSER=postgres PGHOST="$root" PGPORT=15441 PGSERVICEFILE="$root/services" PGCONNECT_TIMEOUT=3
+stop(){
+    rc=$?
+    trap - EXIT
+    set +e
+    for n in a b c; do
+        if [[ -f "$n/postmaster.pid" ]]; then pg_ctl -D "$n" -m fast -w stop >/dev/null || rc=1; fi
+        if ((rc)) && [[ -e "$n.log" ]]; then grep -E 'ERROR|FATAL|DETAIL' "$n.log" | cut -c1-160 | tail -n 8; fi
+    done
+    exit "$rc"
+}
+trap stop EXIT
+start(){ pg_ctl -D "$1" -l "$root/$1.log" -w start >/dev/null; }
+sql(){ local n=$1; shift; psql -X -qAt -v ON_ERROR_STOP=1 -d "service=$n" "$@"; }
+check(){ [[ $(sql "$1" -c "$2") == t ]] || { echo "failed on $1: $2"; exit 1; }; }
+reject(){ if "$@" >/dev/null 2>&1; then echo 'expected failure'; exit 1; fi; }
+port=15441
+for n in a b c; do
+    initdb -D "$n" --no-locale -E UTF8 --auth-local=trust --auth-host=reject >/dev/null
+    printf "listen_addresses=''\nunix_socket_directories='%s'\nport=%s\n" "$root" "$port" >>"$n/postgresql.conf"
+    printf '[%s]\nhost=%s\nport=%s\ndbname=shop\n' "$n" "$root" "$port" >> "$PGSERVICEFILE"
+    start "$n"
+    createdb -p "$port" shop
+    port=$((port+1))
+done
+sql a <<'SQL'
+CREATE TABLE items(id bigint PRIMARY KEY, name text, qty integer, price numeric(12,2), payload bytea);
+INSERT INTO items VALUES(1,'seed',1,1.23,decode('0000ff','hex'));
+CREATE TABLE tags(sku int,warehouse int, note text, PRIMARY KEY(warehouse,sku));
+SQL
+"$bin" init --db shop --node A --table public.items
+"$bin" init --db shop --node A --table public.tags
+sql a -c "INSERT INTO items VALUES(2,'before join',2)"
+"$bin" invite --db @a > ticket
+sql b -c 'CREATE TABLE existing(i int)'
+reject "$bin" join --db @b --node B --from @a <ticket
+check b "SELECT to_regnamespace('pgmms') IS NULL"
+sql b -c 'DROP TABLE existing'
+"$bin" join --db @b --node B --from @a <ticket
+reject "$bin" join --db @c --node C --from @a <ticket
+check b "SELECT count(*)=2 AND min(price)=1.23 AND max(encode(payload,'hex'))='0000ff' FROM items"
+check b 'SELECT count(*)=0 FROM pgmms.outbox'
+echo 'PASS: atomic bootstrap, existing data protected, one-use invitation'
+sql b -c "INSERT INTO items VALUES(3,'from b',5); INSERT INTO tags VALUES(3,42,'B')"
+sql a -c "INSERT INTO items VALUES(4,'from a',4); UPDATE items SET name=repeat('x',10000) WHERE id=1"
+"$bin" sync --db @a --peer @b
+"$bin" sync --db @a --peer @b
+check b 'SELECT count(*)=4 AND max(length(name))=10000 FROM items'
+check a "SELECT count(*)=1 AND min(note)='B' FROM tags"
+check a 'SELECT count(*)=3 FROM pgmms.outbox'
+check b 'SELECT count(*)=2 FROM pgmms.outbox'
+sql b -c "UPDATE items SET qty=9 WHERE id=2; DELETE FROM items WHERE id=3"
+"$bin" sync --db @b --peer @a
+check a 'SELECT count(*)=0 FROM items WHERE id=3'
+check a 'SELECT qty=9 FROM items WHERE id=2'
+echo 'PASS: bidirectional delivery, updates, deletes, composite keys, no echo'
+sql a -c "UPDATE items SET name='editA' WHERE id=1"
+sql b -c "UPDATE items SET qty=123 WHERE id=1"
+"$bin" sync --db @a --peer @b
+for n in a b; do check "$n" "SELECT name='editA' AND qty=123 FROM items WHERE id=1"; done
+# Lose the acknowledgement after the receiver commits. Replay the exact
+# same COPY input against the real target, then retry using the regular CLI.
+mkdir fault
+export REAL_PSQL
+REAL_PSQL=$(command -v psql)
+cat >fault/psql <<'WRAP'
+#!/usr/bin/env bash
+set -euo pipefail
+cat >incoming.sql
+if grep -q 'PERFORM pgmms.drain' incoming.sql; then
+    "$REAL_PSQL" "$@" <incoming.sql >/dev/null
+    "$REAL_PSQL" "$@" <incoming.sql >/dev/null
+    touch ack-lost
+    exit 1
+fi
+exec "$REAL_PSQL" "$@" <incoming.sql
+WRAP
+chmod 700 fault/psql
+sql a -c "INSERT INTO items VALUES(55,'ack',0)"
+PATH="$root/fault:$PATH" reject "$bin" sync --db @a --peer @b
+test -f ack-lost
+check b "SELECT count(*)=1 FROM items WHERE id=55"
+"$bin" sync --db @a --peer @b
+check b "SELECT count(*)=0 FROM pgmms.packets WHERE state<>'applied'"
+echo 'PASS: lost acknowledgement and duplicate delivery'
+
+# Keep the smaller event ID uncommitted through a complete sync round.
+mkfifo tx-in
+psql -X -qAt -v ON_ERROR_STOP=1 -d service=a <tx-in > tx-out &
+writer=$!
+exec 4>tx-in
+printf "%s\n" "BEGIN; INSERT INTO items VALUES(60,'late',0);" '\! touch ready' >&4
+for _ in {1..200}; do [[ -f ready ]] && break; sleep 0.02; done
+test -f ready
+sql a -c "INSERT INTO items VALUES(61,'early',0)"
+"$bin" sync --db @a --peer @b
+check b 'SELECT count(*)=1 AND min(id)=61 FROM items WHERE id IN (60,61)'
+echo 'COMMIT;' >&4
+exec 4>&-
+wait "$writer"
+"$bin" sync --db @a --peer @b
+check b 'SELECT count(*)=2 FROM items WHERE id IN (60,61)'
+echo 'PASS: lower event ID committed after a higher one'
+
+"$bin" invite --db @a | "$bin" join --db @c --node C --from @a
+"$bin" run --peers @a,@b,@c --once
+pg_ctl -D c -m fast -w stop >/dev/null
+sql a -c "INSERT INTO items SELECT i,'origin a',1 FROM generate_series(10000,14999) i"
+sql b -c "INSERT INTO items SELECT i,'origin b',2 FROM generate_series(15000,19999) i"
+reject "$bin" run --peers @a,@b,@c --once
+check a 'SELECT count(*)=10000 FROM items WHERE id>=10000'
+"$bin" run --peers @a,@b,@c --interval 1s >run.log 2>&1 &
+worker=$!
+for _ in {1..120}; do grep -q '"retry"' run.log && break; sleep 1; done
+grep -q '"retry"' run.log
+start c
+for _ in {1..180}; do
+    [[ $(sql c -c 'SELECT count(*) FROM items WHERE id>=10000') == 10000 ]] && break
+    kill -0 "$worker"
+    sleep 1
+done
+kill -TERM "$worker"
+wait "$worker"
+"$bin" run --peers @a,@b,@c --once
+sig='SELECT md5(string_agg(to_jsonb(i)::text,chr(10) ORDER BY id)) FROM items i'
+for n in a b c; do
+    check "$n" 'SELECT count(*)=10000 FROM items WHERE id>=10000'
+    check "$n" "SELECT count(*)=3 FROM pgmms.members"
+    [[ $(sql "$n" -c "$sig") == "$(sql a -c "$sig")" ]]
+done
+echo 'PASS: independent three-node stop/restart with 10,000 rows and matching digests'
+sql a -c "INSERT INTO tags VALUES(4,42,'rollback'); UPDATE items SET qty=88 WHERE id=1"
+sql b -c "UPDATE items SET qty=99 WHERE id=1"
+reject "$bin" sync --db @a --peer @b
+check b "SELECT count(*)=0 FROM tags WHERE sku=4"
+check b 'SELECT qty=99 FROM items WHERE id=1'
+check a 'SELECT qty=88 FROM items WHERE id=1'
+for n in a b; do check "$n" "SELECT count(*)=1 FROM pgmms.packets WHERE state='conflict'"; done
+reject "$bin" status --db @b
+check a "SELECT NOT EXISTS (SELECT FROM pgmms.replaying)"
+check b "SELECT NOT EXISTS (SELECT FROM pgmms.replaying)"
+echo 'PASS: disjoint merge and transaction-wide conflict quarantine'
+sql c -c 'ALTER TABLE items DROP COLUMN name; ALTER TABLE items ADD COLUMN name text'
+reject "$bin" sync --db @a --peer @c
+echo 'PASS: unmanaged drop/recreate rejected'

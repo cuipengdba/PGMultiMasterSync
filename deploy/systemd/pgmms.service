@@ -1,0 +1,25 @@
+[Unit]
+Description=PGMultiMasterSync direct synchronization preview
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pgmms
+Group=pgmms
+Environment=PGSERVICEFILE=/etc/pgmms/pg_service.conf
+Environment=PGPASSFILE=/etc/pgmms/pgpass
+Environment=PGCONNECT_TIMEOUT=5
+Environment=PGMMS_PEERS=@a,@b,@c
+EnvironmentFile=-/etc/pgmms/pgmms.env
+ExecStart=/usr/local/bin/pgmms run --peers ${PGMMS_PEERS}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

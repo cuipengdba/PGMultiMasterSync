@@ -1,0 +1,105 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/cuipengdba/PGMultiMasterSync/internal/db"
+)
+
+type pairSync func(context.Context, string, string) (db.Result, error)
+
+func peers(s string) ([]string, bool) {
+	names := strings.Split(s, ",")
+	if len(names) < 2 {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	for _, v := range names {
+		if !endpoint(v) || seen[v] {
+			return nil, false
+		}
+		seen[v] = true
+	}
+	return names, true
+}
+
+type linkReport struct {
+	Left   string     `json:"left"`
+	Right  string     `json:"right"`
+	State  string     `json:"state"`
+	Result *db.Result `json:"result,omitempty"`
+}
+
+// A failed pair cannot stop reconciliation between the other live members.
+// Run the founder first so existing peers can learn about new admissions.
+func round(ctx context.Context, endpoints []string, sync pairSync) ([]linkReport, bool) {
+	var report []linkReport
+	ok := true
+	for i, left := range endpoints {
+		for _, right := range endpoints[i+1:] {
+			if ctx.Err() != nil {
+				return report, false
+			}
+			c, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			result, err := sync(c, left, right)
+			cancel()
+			item := linkReport{Left: left, Right: right, State: "ok"}
+			if err != nil {
+				item.State = "retry"
+				ok = false
+			} else {
+				item.Result = &result
+				if !result.OK {
+					item.State = "pending"
+					ok = false
+				}
+			}
+			report = append(report, item)
+		}
+	}
+	return report, ok
+}
+
+func supervise(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	f := flag.NewFlagSet("run", flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	list := f.String("peers", "", "comma-separated libpq services or local databases")
+	interval := f.Duration("interval", 10*time.Second, "delay between rounds")
+	once := f.Bool("once", false, "stop after one round")
+	err := f.Parse(args)
+	if err == flag.ErrHelp {
+		fmt.Fprintln(stdout, help)
+		return 0
+	}
+	names, valid := peers(*list)
+	if err != nil || !valid || f.NArg() != 0 || *interval < time.Second {
+		fmt.Fprintln(stderr, "run 需要 --peers @a,@b[,@c]，轮询间隔至少 1s")
+		return 2
+	}
+	for {
+		report, ok := round(ctx, names, db.Sync)
+		if ctx.Err() != nil {
+			return 0
+		}
+		if json.NewEncoder(stdout).Encode(report) != nil {
+			return 1
+		}
+		if *once {
+			if ok {
+				return 0
+			}
+			return 1
+		}
+		select {
+		case <-ctx.Done():
+			return 0
+		case <-time.After(*interval):
+		}
+	}
+}

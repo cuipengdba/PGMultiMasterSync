@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-[![Version](https://img.shields.io/badge/version-v0.1.0-blue)](CHANGELOG.en.md)
+[![Version](https://img.shields.io/badge/version-v0.2.0-blue)](CHANGELOG.en.md)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.7+-336791)](docs/en/README.md)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8)](go.mod)
 [![CI](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml/badge.svg)](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml)
@@ -11,9 +11,11 @@
 
 [Downloads](https://github.com/cuipengdba/PGMultiMasterSync/releases) · [Documentation](docs/en/README.md) · [Roadmap](ROADMAP.en.md)
 
-## v0.1.0 · Local capture
+## v0.2.0 · Bidirectional replication preview
 
-Test a committed write and a rolled-back delete. Changes to a registered table and its event log commit together. This preview has no inter-node replication or automatic repair. Use a disposable database.
+Bootstrap an empty peer from a consistent snapshot. Write on either side, exchange transactions and retry interrupted transfers. Both databases retain conflicting changes for investigation. Direct transport only. Use isolated test databases.
+
+[Set up two writers](docs/en/SYNC.md) · [Local capture](docs/en/README.md) · [Release history](CHANGELOG.en.md)
 
 ## Quick start
 
@@ -25,7 +27,7 @@ export PATH="$PWD/bin:$PATH"
 bash examples/local.sh
 ```
 
-The example creates a new `pgmms_demo` database and refuses to reuse it. See the [command guide](docs/en/README.md) for registration, verification and limits.
+The local example creates a new `pgmms_demo` database and refuses to reuse it. See the [command guide](docs/en/README.md) for registration, verification and limits.
 
 ## Community
 

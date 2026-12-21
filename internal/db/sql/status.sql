@@ -4,6 +4,16 @@ SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname='pgmms'
     AND obj_description(oid,'pg_namespace')='PGMultiMasterSync/v1'
     AND pg_get_userbyid(nspowner)=current_user) AS installed \gset
 \if :installed
+SELECT to_regclass('pgmms.mesh') IS NOT NULL AS has_mesh \gset
+\if :has_mesh
+SELECT count(*) FILTER (WHERE state='conflict') AS conflicts,
+       count(*) FILTER (WHERE state='waiting') AS waiting FROM pgmms.packets \gset
+SELECT count(*) AS members FROM pgmms.members WHERE state='active' \gset
+\else
+\set conflicts 0
+\set waiting 0
+\set members 1
+\endif
 WITH tracked AS (
     SELECT t.schema_name || '.' || t.table_name AS name,
       coalesce(c.relname=t.table_name AND n.nspname=t.schema_name AND
@@ -22,8 +32,10 @@ WITH tracked AS (
     LEFT JOIN pg_namespace n ON n.oid=c.relnamespace
 )
 SELECT json_build_object(
-    'ok',coalesce((SELECT bool_and(healthy) FROM tracked),false),
-    'mode','local_capture','node',node_name,'node_id',node_id,'database',current_database(),
+    'ok',coalesce((SELECT bool_and(healthy) FROM tracked),false) AND :conflicts=0 AND :waiting=0,
+    'mode',CASE WHEN :members>1 THEN 'direct' ELSE 'local_capture' END,
+    'members',:members,'conflicts',:conflicts,'waiting',:waiting,
+    'node',node_name,'node_id',node_id,'database',current_database(),
     'schema_version',schema_version,
     'tables',(SELECT json_agg(tracked ORDER BY name) FROM tracked),
     'events',(SELECT count(*) FROM pgmms.outbox)

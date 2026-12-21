@@ -1,0 +1,246 @@
+package db
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+)
+
+// Read the embedded templates by fixed names only. The wire never carries SQL.
+func script(name string) ([]byte, error) {
+	b, err := queries.ReadFile("sql/" + name + ".sql")
+	if err != nil {
+		return nil, err
+	}
+	for _, part := range []string{"mesh", "apply", "bootstrap"} {
+		marker := []byte("-- include " + part + ".sql")
+		if bytes.Contains(b, marker) {
+			src, e := queries.ReadFile("sql/" + part + ".sql")
+			if e != nil {
+				return nil, e
+			}
+			b = bytes.ReplaceAll(b, marker, src)
+		}
+	}
+	return b, nil
+}
+
+// Encode values as COPY data on stdin. Secrets and row images are never
+// command-line arguments or SQL literals. Refuse a malformed server response.
+func exchange(ctx context.Context, database, action string, input []byte, init *Request) (json.RawMessage, error) {
+	r := Request{Database: database}
+	if init != nil {
+		r = *init
+	}
+	if strings.HasPrefix(r.Database, "@") {
+		r.Database = "service=" + r.Database[1:]
+	}
+	src, err := script(action)
+	if err != nil {
+		return nil, err
+	}
+	var sql, stdout bytes.Buffer
+	if action == "init" {
+		sql.WriteString("\\set joining on\n")
+		pre, post, found := bytes.Cut(src, []byte("BEGIN;"))
+		if !found {
+			return nil, errors.New("invalid init script")
+		}
+		sql.Write(pre)
+		sql.WriteString("BEGIN;\n")
+		src = post
+	} else if action == "snapshot" {
+		sql.WriteString("BEGIN ISOLATION LEVEL REPEATABLE READ;\n")
+	} else {
+		sql.WriteString("BEGIN;\n")
+	}
+	sql.WriteString(`SET LOCAL search_path=pg_catalog,pg_temp;
+SET LOCAL lock_timeout='5s';
+SET LOCAL TimeZone='UTC';
+SET LOCAL DateStyle='ISO, YMD';
+SET LOCAL bytea_output='hex';
+SET LOCAL row_security=off;
+SET LOCAL client_min_messages=warning;
+`)
+	if input != nil {
+		sql.WriteString("CREATE TEMP TABLE pgmms_input (data text) ON COMMIT DROP;\nCOPY pg_temp.pgmms_input FROM STDIN;\n")
+		enc := base64.NewEncoder(base64.StdEncoding, &sql)
+		if _, err = enc.Write(input); err != nil {
+			return nil, err
+		}
+		if err = enc.Close(); err != nil {
+			return nil, err
+		}
+		sql.WriteString("\n\\.\nCREATE FUNCTION pg_temp.input() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT convert_from(decode(data,'base64'),'UTF8')::jsonb FROM pg_temp.pgmms_input $$;\n")
+	}
+	sql.Write(src)
+	if action != "init" {
+		sql.WriteString("\nCOMMIT;\n")
+	}
+	cmd := exec.CommandContext(ctx, "psql", arguments(r)...)
+	cmd.Stdin = &sql
+	cmd.Stdout = &stdout
+	// Error detail may include key values or a line of COPY data.
+	if err = cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("%s on %s failed, check connection, membership, invitation and supported schema", action, database)
+	}
+	data := bytes.TrimSpace(stdout.Bytes())
+	if !json.Valid(data) {
+		return nil, fmt.Errorf("invalid %s response", action)
+	}
+	return data, nil
+}
+
+func Invite(ctx context.Context, database string) (string, error) {
+	raw, err := exchange(ctx, database, "invite", nil, nil)
+	if err != nil {
+		return "", err
+	}
+	var token string
+	if err = json.Unmarshal(raw, &token); err != nil || len(token) != 64 {
+		return "", errors.New("invalid invitation response")
+	}
+	return token, nil
+}
+
+func Join(ctx context.Context, target, source, label, token string) (json.RawMessage, error) {
+	raw, err := exchange(ctx, target, "empty", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	var pre struct{ Empty bool }
+	if json.Unmarshal(raw, &pre) != nil || !pre.Empty {
+		return nil, errors.New("join requires an empty PG18.7+ target database")
+	}
+	req, _ := json.Marshal(map[string]string{"label": label, "token": token})
+	raw, err = exchange(ctx, source, "snapshot", req, nil)
+	if err != nil {
+		return nil, err
+	}
+	var seed struct {
+		Manifest []struct{ Schema, Table string }
+	}
+	if json.Unmarshal(raw, &seed) != nil || len(seed.Manifest) == 0 {
+		return nil, errors.New("invalid bootstrap snapshot")
+	}
+	first := seed.Manifest[0]
+	r := Request{Database: target, Node: label, Table: first.Schema + "." + first.Table}
+	return exchange(ctx, target, "init", raw, &r)
+}
+
+type hello struct {
+	Node, Group, Manifest string
+	Received              map[string]int64
+	Unresolved            int
+}
+type delivery struct {
+	Source       string `json:"source"`
+	Target       string `json:"target"`
+	Transactions int64  `json:"transactions"`
+}
+type Result struct {
+	OK         bool       `json:"ok"`
+	Links      []delivery `json:"links"`
+	Unresolved int        `json:"unresolved"`
+}
+
+func inspect(ctx context.Context, database string) (hello, error) {
+	data, err := exchange(ctx, database, "hello", nil, nil)
+	if err != nil {
+		return hello{}, err
+	}
+	var h hello
+	if json.Unmarshal(data, &h) != nil || h.Group == "" || h.Node == "" || h.Manifest == "" {
+		return h, errors.New("invalid peer identity")
+	}
+	return h, nil
+}
+
+func deliver(ctx context.Context, from, to string, source, target hello) (delivery, error) {
+	d := delivery{Source: source.Node, Target: target.Node}
+	if source.Node == target.Node || source.Group != target.Group || source.Manifest != target.Manifest {
+		return d, errors.New("peer identity, group or schema mismatch")
+	}
+	start := target.Received[source.Node]
+	high := int64(-1)
+	for {
+		request, _ := json.Marshal(map[string]any{"node": target.Node, "group": target.Group, "manifest": target.Manifest, "received": map[string]int64{source.Node: start}})
+		data, err := exchange(ctx, from, "export", request, nil)
+		if err != nil {
+			return d, err
+		}
+		var block struct {
+			Node    string
+			Through int64
+			Packets []json.RawMessage
+			Members []json.RawMessage
+		}
+		if err = json.Unmarshal(data, &block); err != nil || block.Node != source.Node || block.Through < start {
+			return d, errors.New("invalid sender or regressed history")
+		}
+		if high < 0 {
+			high = block.Through
+		}
+		if len(block.Packets) == 0 {
+			if start < high {
+				return d, errors.New("required history is missing")
+			}
+			if len(block.Members) == 0 {
+				return d, nil
+			}
+		}
+		receipt, err := exchange(ctx, to, "receive", data, nil)
+		if err != nil {
+			return d, err
+		}
+		var ack struct{ Received int64 }
+		if err = json.Unmarshal(receipt, &ack); err != nil || ack.Received < start+int64(len(block.Packets)) {
+			return d, errors.New("incomplete receipt")
+		}
+		d.Transactions += int64(len(block.Packets))
+		start = ack.Received
+		if start >= high {
+			return d, nil
+		}
+	}
+}
+
+func Sync(ctx context.Context, left, right string) (Result, error) {
+	var result Result
+	a, err := inspect(ctx, left)
+	if err != nil {
+		return result, err
+	}
+	b, err := inspect(ctx, right)
+	if err != nil {
+		return result, err
+	}
+	forward, err := deliver(ctx, left, right, a, b)
+	if err != nil {
+		return result, err
+	}
+	reverse, err := deliver(ctx, right, left, b, a)
+	if err != nil {
+		return result, err
+	}
+	a, err = inspect(ctx, left)
+	if err != nil {
+		return result, err
+	}
+	b, err = inspect(ctx, right)
+	if err != nil {
+		return result, err
+	}
+	result.Links = []delivery{forward, reverse}
+	result.Unresolved = a.Unresolved + b.Unresolved
+	result.OK = result.Unresolved == 0
+	return result, nil
+}

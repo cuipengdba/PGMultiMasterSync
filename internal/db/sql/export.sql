@@ -1,0 +1,21 @@
+DO $$
+DECLARE h jsonb:=pg_temp.input();
+BEGIN
+    IF (h->>'group')::uuid IS DISTINCT FROM (SELECT group_id FROM pgmms.mesh)
+       OR NOT EXISTS(SELECT FROM pgmms.members WHERE member_id=(h->>'node')::uuid AND state='active')
+       OR (h->>'node')::uuid=(SELECT node_id FROM pgmms.node)
+       OR h->>'manifest' IS DISTINCT FROM pgmms.digest(pgmms.manifest()) THEN
+        RAISE EXCEPTION 'peer identity, group or schema mismatch';
+    END IF;
+    PERFORM pgmms.seal();
+END $$;
+WITH local AS (SELECT node_id,coalesce((pg_temp.input()->'received'->>node_id::text)::bigint,0) last FROM pgmms.node),
+part AS (
+    SELECT batch,body,digest FROM pgmms.packets,local
+    WHERE origin=node_id AND batch>last ORDER BY batch LIMIT 256
+)
+SELECT jsonb_build_object('node',node_id,'peer',pg_temp.input()->'node','group',group_id,
+    'members',CASE WHEN node_id=coordinator THEN (SELECT jsonb_agg(m) FROM pgmms.members m) ELSE '[]'::jsonb END,
+    'manifest',pgmms.digest(pgmms.manifest()),'through',next_batch-1,
+    'packets',coalesce((SELECT jsonb_agg(jsonb_build_object('body',body,'digest',digest) ORDER BY batch) FROM part),'[]'::jsonb))
+FROM local,pgmms.mesh;

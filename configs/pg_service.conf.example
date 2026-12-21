@@ -1,0 +1,24 @@
+# Replace these test host names and paths with your TLS deployment.
+[a]
+host=a.example.invalid
+dbname=shop
+user=pgmms_owner
+sslmode=verify-full
+sslrootcert=/etc/pgmms/ca.crt
+connect_timeout=5
+
+[b]
+host=b.example.invalid
+dbname=shop
+user=pgmms_owner
+sslmode=verify-full
+sslrootcert=/etc/pgmms/ca.crt
+connect_timeout=5
+
+[c]
+host=c.example.invalid
+dbname=shop
+user=pgmms_owner
+sslmode=verify-full
+sslrootcert=/etc/pgmms/ca.crt
+connect_timeout=5

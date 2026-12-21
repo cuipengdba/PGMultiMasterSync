@@ -1,0 +1,69 @@
+# 两个节点之间同步
+
+[首页](../README.md) · [English](en/SYNC.md) · [本地捕获](USAGE.md)
+
+## 先在一个空实验环境验证
+
+以下示例会新建两个数据库。使用能建库的受信任部署账号，在同一台 Linux 测试机上运行。已有同名数据库时请更换名字。需要 PostgreSQL 18.7 或更高的 18.x 小版本、psql 和 pgmms。
+
+```bash
+set -euo pipefail
+createdb demo_a
+createdb demo_b
+psql -X -v ON_ERROR_STOP=1 -d demo_a -c \
+  'CREATE TABLE public.items(id bigint PRIMARY KEY,name text,stock integer)'
+pgmms init --node A --db demo_a --table public.items
+pgmms invite --db demo_a | pgmms join --node B --db demo_b --from demo_a
+
+psql -X -v ON_ERROR_STOP=1 -d demo_a -c "INSERT INTO items VALUES(1,'tea',12)"
+psql -X -v ON_ERROR_STOP=1 -d demo_b -c "INSERT INTO items VALUES(2,'coffee',20)"
+pgmms sync --db demo_a --peer demo_b
+pgmms sync --db demo_a --peer demo_b
+psql -X -d demo_b -c 'SELECT * FROM items ORDER BY id'
+```
+
+两边都应有两行。第二轮的两个 `transactions` 均为 0。已有库的接入请先做隔离副本。指定多张表时，在创建邀请前使用相同节点名重复 `init`，每次指定一张表。
+
+## 三个独立 PostgreSQL 服务
+
+复制 [pg_service.conf 示例](../configs/pg_service.conf.example)，改为真实的主机名、CA 路径、测试库与测试角色。通过文件路径传递连接信息。PGPASSFILE 权限设为 0600。远程连接验证服务器证书与主机名，三个节点之间无需相互开放客户端口，运行 pgmms 的机器必须能连接三端。
+
+```bash
+export PGSERVICEFILE=/etc/pgmms/pg_service.conf
+export PGPASSFILE=/etc/pgmms/pgpass
+pgmms doctor --db @a --table public.items
+pgmms init --db @a --node A --table public.items
+pgmms invite --db @a | pgmms join --node B --db @b --from @a
+pgmms invite --db @a | pgmms join --node C --db @c --from @a
+pgmms run --peers @a,@b,@c --once
+pgmms run --peers @a,@b,@c
+```
+
+从 A 邀请，运行服务时把 A 放在第一位，以便新成员信息先传到已有节点。邀请有效期 10 分钟，使用一次后失效。仅在可信终端用管道传递，不要存放在工单、命令参数或代码库里。邀请不能代替数据库授权。目标必须为空，建表、基线数据与注册在目标同一事务内提交。若源端已兑换邀请、目标端因断电或权限不足而失败，先核查两侧元数据，当前版本不会擅自撤销已分配的成员身份。
+
+`run` 逐对执行两个方向的同步，每轮结束默认等待 10 秒。可用 `--interval 5s` 调整。节点离线时该对显示 `retry`，其它节点继续工作。恢复连接后会拉取落后的事务。`pending` 表示有事务被隔离或在等待前置版本。`--once` 在任一对失败或有未处理事务时退出 1。`status` 只描述所查节点，无法证明各库数据完全相同。
+
+## 同一行同时修改
+
+测试时暂停常驻进程，让 A 与 B 先拥有相同的行。两边分别修改这一行的不同字段，然后执行同步。
+
+```bash
+psql -X -d demo_a -c "UPDATE items SET name='green tea' WHERE id=1"
+psql -X -d demo_b -c 'UPDATE items SET stock=9 WHERE id=1'
+pgmms sync --db demo_a --peer demo_b
+```
+
+两端应同时看到 green tea 与库存 9。若两端分别把库存改成 7、8，系统保留不同值，冲突事务整体隔离，`sync` 和 `status` 返回 1。不要直接修改内部表或手工重放。部署角色可查询冲突来源和原因。
+
+```sql
+SELECT origin, batch, tx, state, reason
+FROM pgmms.packets WHERE state <> 'applied' ORDER BY origin, batch;
+```
+
+## 预览范围
+
+- 当前通过 psql 和持久事务包直接传输。同步进程同时拥有各库部署角色的访问能力。仅用于受信任的独立实验环境。尚未启用独立 pgactive 快速通道、证书自动分配或凭据撤销工作流。
+- 使用 UTF8、普通持久表、内置支持类型和显式主键。复制范围比本地捕获更窄。暂不支持默认值、标识列、额外唯一约束、外键、检查约束、RLS、自定义触发器及分区。新库不会复制角色、授权或非唯一索引。请勿在受管表上自行执行 DDL。
+- 初始快照、事务和 JSON 编码需要内存。仅适合小规模实验，不能依据单次测试推断容量。同步应用时会短暂阻止同表的其它写入，超时后重试。暂不清理日志。
+- 不同字段的合并基于行前像和字段值。相同字段的不同并发结果、删除竞争和前置版本缺失会保留记录。冲突裁决传播、复杂因果链、多方同字段竞争还需后续验收。库存、扣款等业务请使用单键写入归属或业务流水。
+- 首次从 v0.1.0 演练升级时，先备份并停止写入，对原库使用相同节点名和表名再次执行 `init`。旧日志保留，入组快照覆盖当前已有行。升级后不要再用旧 CLI 修改内部结构。

@@ -83,7 +83,11 @@ REVOKE ALL ON ALL TABLES IN SCHEMA pgmms FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA pgmms FROM PUBLIC;
 
 -- The application needs DML privileges on the source table only.
-CREATE FUNCTION pgmms.capture() RETURNS trigger
+\endif
+SELECT to_regclass('pgmms.mesh') IS NULL AS setup_mesh \gset
+\if :setup_mesh
+-- include mesh.sql
+CREATE OR REPLACE FUNCTION pgmms.capture() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 SET TimeZone = 'UTC'
@@ -97,12 +101,21 @@ DECLARE
     before_row jsonb;
     after_row jsonb;
     k text;
+    event bigint;
+    key_data jsonb;
+    parent jsonb;
+    actor text;
+    entity uuid;
 BEGIN
     IF TG_OP = 'TRUNCATE' THEN
         RAISE EXCEPTION 'TRUNCATE is not supported on captured tables';
     END IF;
 
-    SELECT pk_columns INTO keys
+    -- Only the installer can create a guard, and only this transaction can see it.
+    IF EXISTS (SELECT FROM pgmms.replaying WHERE xid = pg_current_xact_id()) THEN
+        RETURN NULL;
+    END IF;
+    SELECT pk_columns, table_id INTO keys, entity
     FROM pgmms.tables
     WHERE relid = TG_RELID AND schema_name = TG_TABLE_SCHEMA AND table_name = TG_TABLE_NAME;
     IF NOT FOUND THEN
@@ -124,17 +137,26 @@ BEGIN
         END LOOP;
     END IF;
 
-    INSERT INTO pgmms.outbox (relid, schema_name, table_name, op, old_row, new_row)
-    VALUES (TG_RELID, TG_TABLE_SCHEMA, TG_TABLE_NAME, TG_OP, before_row, after_row);
+    SELECT node_id::text INTO STRICT actor FROM pgmms.node;
+    key_data := pgmms.key_of(keys, coalesce(after_row, before_row));
+    SELECT clock INTO parent FROM pgmms.versions WHERE entity_id=entity AND row_key=key_data FOR UPDATE;
+    parent := coalesce(parent, '{}'::jsonb);
+    INSERT INTO pgmms.outbox (relid, schema_name, table_name, op, old_row, new_row, entity_id, parent_clock)
+    VALUES (TG_RELID, TG_TABLE_SCHEMA, TG_TABLE_NAME, TG_OP, before_row, after_row, entity, parent)
+    RETURNING event_id INTO event;
+    INSERT INTO pgmms.versions(entity_id, row_key, clock, deleted)
+    VALUES (entity, key_data, parent || jsonb_build_object(actor,event), TG_OP='DELETE')
+    ON CONFLICT(entity_id, row_key) DO UPDATE SET clock=excluded.clock, deleted=excluded.deleted;
     RETURN NULL;  -- AFTER ROW triggers ignore the return value.
 END
 $capture$;
 REVOKE ALL ON FUNCTION pgmms.capture() FROM PUBLIC;
+
 \endif
 
-DO $register$
+CREATE OR REPLACE FUNCTION pgmms.register(target text) RETURNS void
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $register$
 DECLARE
-    target text := current_setting('pgmms.init_table');
     ns text := split_part(target, '.', 1);
     tbl text := split_part(target, '.', 2);
     source_oid oid;
@@ -202,8 +224,11 @@ BEGIN
         END IF;
         PERFORM set_config('pgmms.init_added', 'false', true);
     ELSE
-        INSERT INTO pgmms.tables (relid, schema_name, table_name, pk_columns)
-        VALUES (source_oid, ns, tbl, keys);
+        IF EXISTS (SELECT FROM pgmms.members WHERE member_id <> (SELECT node_id FROM pgmms.node)) THEN
+            RAISE EXCEPTION 'cannot change replication scope after join';
+        END IF;
+        INSERT INTO pgmms.tables (relid, schema_name, table_name, pk_columns,physical,wire)
+        VALUES (source_oid, ns, tbl, keys,pgmms.layout_of(source_oid),pgmms.assign_columns(pgmms.layout_of(source_oid)));
         EXECUTE format(
             'CREATE TRIGGER pgmms_capture AFTER INSERT OR UPDATE OR DELETE ON %I.%I
              FOR EACH ROW EXECUTE FUNCTION pgmms.capture()', ns, tbl);
@@ -215,6 +240,13 @@ BEGIN
 END
 $register$;
 
+
+REVOKE ALL ON FUNCTION pgmms.register(text) FROM PUBLIC;
+\if :{?joining}
+-- include bootstrap.sql
+\else
+DO $$ BEGIN PERFORM pgmms.register(current_setting('pgmms.init_table')); END $$;
+\endif
 SELECT json_build_object(
     'node', node_name, 'node_id', node_id, 'table', :'table',
     'initialized', current_setting('pgmms.init_added')::boolean,

@@ -1,0 +1,25 @@
+CREATE FUNCTION pg_temp.snapshot() RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE
+    request jsonb:=pg_temp.input();
+    peer uuid:=gen_random_uuid();
+    t record;
+    data jsonb:='{}';
+    images jsonb;
+BEGIN
+    UPDATE pgmms.invites SET redeemed_by=peer
+      WHERE digest=sha256(convert_to(request->>'token','UTF8')) AND redeemed_by IS NULL AND expires_at>clock_timestamp();
+    IF NOT FOUND THEN RAISE EXCEPTION 'invalid or expired invitation'; END IF;
+    PERFORM pgmms.seal();
+    INSERT INTO pgmms.members(member_id,label) VALUES(peer,request->>'label');
+    FOR t IN SELECT * FROM pgmms.tables ORDER BY relid LOOP
+        EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(a)),''[]''::jsonb) FROM %I.%I a',t.schema_name,t.table_name)
+          INTO images;
+        data:=data||jsonb_build_object(t.table_id::text,images);
+    END LOOP;
+    RETURN jsonb_build_object(
+        'member',peer,'coordinator',(SELECT coordinator FROM pgmms.mesh),'group',(SELECT group_id FROM pgmms.mesh),'manifest',pgmms.manifest(),'data',data,
+        'members',(SELECT jsonb_agg(m) FROM pgmms.members m),
+        'versions',coalesce((SELECT jsonb_agg(v) FROM pgmms.versions v),'[]'),
+        'packets',coalesce((SELECT jsonb_agg(p) FROM pgmms.packets p),'[]'));
+END $$;
+SELECT pg_temp.snapshot();

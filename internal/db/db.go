@@ -21,11 +21,14 @@ type Request struct {
 
 func arguments(r Request) []string {
 	// Ignore psql startup files, never prompt for a password or invoke a shell.
+	if strings.HasPrefix(r.Database, "@") {
+		r.Database = "service=" + r.Database[1:]
+	}
 	return []string{"-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=terse", "-v", "node=" + r.Node, "-v", "table=" + r.Table, "-d", r.Database, "-f", "-"}
 }
 
 func Execute(ctx context.Context, r Request) ([]byte, bool, error) {
-	script, err := queries.ReadFile("sql/" + r.Command + ".sql")
+	script, err := script(r.Command)
 	if err != nil {
 		return nil, false, err
 	}

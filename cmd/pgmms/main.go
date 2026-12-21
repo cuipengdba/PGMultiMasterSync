@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+
 	"errors"
 	"flag"
 	"fmt"
@@ -11,21 +12,26 @@ import (
 	"os/signal"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/cuipengdba/PGMultiMasterSync/internal/db"
 )
 
-const version = "0.1.0"
-const help = `PGMultiMasterSync | 本地事务捕获
+const version = "0.2.0"
+const help = `PGMultiMasterSync | 双向同步预览版
 
   pgmms doctor --db shop [--table public.items]
   pgmms init   --db shop --node A --table public.items
   pgmms status --db shop
+  pgmms invite --db shop
+  pgmms join --db replica --from shop --node B < invite.txt
+  pgmms sync --db shop --peer replica
+  pgmms run --peers @a,@b,@c [--once] [--interval 10s]
   pgmms version
 
 使用 psql 和标准 PGHOST、PGPORT、PGUSER、PGPASSFILE 连接参数。
-init 会安装本地日志和触发器。本版尚不发送数据。`
+join 需要空库。sync 执行一轮双向同步，远端可使用 @服务名。`
 
 var (
 	dbName    = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_-]{0,62}$`)
@@ -53,8 +59,8 @@ func parse(args []string) (db.Request, error) {
 	if f.NArg() != 0 {
 		return r, errors.New("存在多余参数，请查看 pgmms help")
 	}
-	if !dbName.MatchString(r.Database) {
-		return r, errors.New("--db 需要简单数据库名，不接受连接串")
+	if !endpoint(r.Database) {
+		return r, errors.New("--db 需要简单数据库名或 @服务名，不接受连接串")
 	}
 	if r.Command == "init" && !nodeName.MatchString(r.Node) {
 		return r, errors.New("--node 需要 1 至 63 位节点名称，以字母或数字开头")
@@ -80,6 +86,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "version", "--version":
 		fmt.Fprintln(stdout, "pgmms", version)
 		return 0
+	case "run":
+		return supervise(ctx, args[1:], stdout, stderr)
+	case "invite", "join", "sync":
+		return network(ctx, args, os.Stdin, stdout, stderr)
 	case "doctor", "init", "status":
 	default:
 		fmt.Fprintln(stderr, "未知命令，请查看 pgmms help")
@@ -109,7 +119,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)

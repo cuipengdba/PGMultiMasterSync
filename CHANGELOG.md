@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.en.md) · [发布包](https://github.com/cuipengdba/PGMultiMasterSync/releases)
 
+## v0.2.0 · 双向同步预览
+
+- 提供一次性邀请、空库快照、表列 UUID 和双向同步。`run` 支持逐对重试。
+- 新增按事务封包、收件箱去重、前置版本等待、删除版本与冲突隔离。
+- 增加回执丢失、颠倒提交顺序、三实例离线追赶测试。当前为直接传输。独立 pgactive 通道与正式冲突裁决尚未交付。
+- 从首版升级请先备份并在副本上按[同步指南](docs/SYNC.md)操作。不要用旧程序回退新元数据。
+
 ## v0.1.0 · 本地捕获预览
 
 - 新增 `doctor`、`init` 与 `status`。按表注册，支持复合主键，检查触发器健康状态。
