@@ -87,6 +87,11 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA pgmms FROM PUBLIC;
 SELECT to_regclass('pgmms.mesh') IS NULL AS setup_mesh \gset
 \if :setup_mesh
 -- include mesh.sql
+\endif
+SELECT NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='pgmms.versions'::regclass
+    AND attname='barrier' AND NOT attisdropped) AS setup_history \gset
+\if :setup_history
+-- include version.sql
 CREATE OR REPLACE FUNCTION pgmms.capture() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -103,7 +108,8 @@ DECLARE
     k text;
     event bigint;
     key_data jsonb;
-    parent jsonb;
+    prior pgmms.versions%ROWTYPE;
+    columns_wire jsonb;
     actor text;
     entity uuid;
 BEGIN
@@ -115,7 +121,7 @@ BEGIN
     IF EXISTS (SELECT FROM pgmms.replaying WHERE xid = pg_current_xact_id()) THEN
         RETURN NULL;
     END IF;
-    SELECT pk_columns, table_id INTO keys, entity
+    SELECT pk_columns, table_id, wire INTO keys, entity, columns_wire
     FROM pgmms.tables
     WHERE relid = TG_RELID AND schema_name = TG_TABLE_SCHEMA AND table_name = TG_TABLE_NAME;
     IF NOT FOUND THEN
@@ -139,25 +145,17 @@ BEGIN
 
     SELECT node_id::text INTO STRICT actor FROM pgmms.node;
     key_data := pgmms.key_of(keys, coalesce(after_row, before_row));
-    SELECT clock INTO parent FROM pgmms.versions WHERE entity_id=entity AND row_key=key_data FOR UPDATE;
-    parent := coalesce(parent, '{}'::jsonb);
+    SELECT * INTO prior FROM pgmms.versions WHERE entity_id=entity AND row_key=key_data FOR UPDATE;
     INSERT INTO pgmms.outbox (relid, schema_name, table_name, op, old_row, new_row, entity_id, parent_clock)
-    VALUES (TG_RELID, TG_TABLE_SCHEMA, TG_TABLE_NAME, TG_OP, before_row, after_row, entity, parent)
+    VALUES (TG_RELID, TG_TABLE_SCHEMA, TG_TABLE_NAME, TG_OP, before_row, after_row, entity, coalesce(prior.clock,'{}'::jsonb))
     RETURNING event_id INTO event;
-    INSERT INTO pgmms.versions(entity_id, row_key, clock, deleted)
-    VALUES (entity, key_data, parent || jsonb_build_object(actor,event), TG_OP='DELETE')
-    ON CONFLICT(entity_id, row_key) DO UPDATE SET clock=excluded.clock, deleted=excluded.deleted;
+    PERFORM pgmms.record_version(entity,key_data,columns_wire,prior,actor,event,before_row,after_row);
     RETURN NULL;  -- AFTER ROW triggers ignore the return value.
 END
 $capture$;
 REVOKE ALL ON FUNCTION pgmms.capture() FROM PUBLIC;
 
-\endif
-
--- Existing v0.2/v0.3 registrations can install the decision handlers by
--- repeating init. The register check and these changes commit together.
-SELECT to_regclass('pgmms.review_log') IS NULL AS setup_decisions \gset
-\if :setup_decisions
+-- Replace the old replay handlers atomically with capture. Retain prior audits.
 -- include apply.sql
 \endif
 

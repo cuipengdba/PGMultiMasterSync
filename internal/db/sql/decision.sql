@@ -1,6 +1,6 @@
 -- Resolution is deliberately limited to two single-event siblings. A case
 -- identifies both immutable packets, never "whatever is on this node now".
-CREATE TABLE pgmms.review_log (
+CREATE TABLE IF NOT EXISTS pgmms.review_log (
     case_id text NOT NULL,
     action text NOT NULL CHECK (action IN ('export','resolve')),
     actor name NOT NULL DEFAULT session_user,
@@ -8,7 +8,7 @@ CREATE TABLE pgmms.review_log (
 );
 REVOKE ALL ON pgmms.review_log FROM PUBLIC;
 
-CREATE FUNCTION pgmms.branch(p pgmms.packets) RETURNS jsonb
+CREATE OR REPLACE FUNCTION pgmms.branch(p pgmms.packets) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
     SELECT jsonb_build_object('origin',p.origin,'node',label,'batch',p.batch,
              'op',p.body->'events'->0->>'op','digest',p.digest)
@@ -19,7 +19,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
       AND p.body->>'group'=(SELECT group_id::text FROM pgmms.mesh)
 $$;
 
-CREATE FUNCTION pgmms.case_for(p pgmms.packets) RETURNS jsonb
+CREATE OR REPLACE FUNCTION pgmms.case_for(p pgmms.packets) RETURNS jsonb
 LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
     e jsonb:=p.body->'events'->0;
@@ -79,7 +79,7 @@ BEGIN
         'second',CASE WHEN p.origin<other.origin THEN b ELSE a END);
 END $$;
 
-CREATE FUNCTION pgmms.apply_decision(sender uuid, packet jsonb) RETURNS void
+CREATE OR REPLACE FUNCTION pgmms.apply_decision(sender uuid, packet jsonb) RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
     decision jsonb:=packet->'decision';
@@ -144,6 +144,9 @@ BEGIN
         UPDATE pgmms.versions SET clock=current_clock||jsonb_build_object(incoming.origin::text,e->'id')
           WHERE entity_id=t.table_id AND row_key=k;
     END IF;
+    -- The choice applies to the whole row. An edit based on only one
+    -- sibling cannot be merged into this result, even on a different field.
+    UPDATE pgmms.versions SET barrier=clock,edits='{}' WHERE entity_id=t.table_id AND row_key=k;
     -- Both siblings are accounted for. Keep the original bodies and digests.
     UPDATE pgmms.packets q SET state='applied',
         reason=CASE WHEN q.origin=(SELECT member_id FROM pgmms.members WHERE label=keep)

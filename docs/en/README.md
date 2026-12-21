@@ -31,6 +31,12 @@ Use a writable parent and a new private path. Reserve `pgmms_ta`, `pgmms_tb` and
 
 The three-VM trial recovered the business data and reached generation 2. A later batch fell back to direct delivery during replication timeouts. The next set of writes used all six pgactive paths without intervention. The intermittent worker failure is still under investigation. The release gate remains open.
 
+## Conflict checks
+
+The [v0.4.0 tests](../acceptance/conflicts.md) ran on three isolated Ubuntu 24.04 VMs with PostgreSQL 18.7. A 128 KiB edit and a concurrent quantity update merged. Out-of-order changes waited for their predecessors. All three nodes applied four reviewed decisions. In separate negative tests, late updates following a reversion, key reuse or an unseen decision were quarantined. The [operator guide](SYNC.md#manual-decisions) covers upgrades and manual review.
+
+A development run stopped in round 15 after 957 seconds. All three nodes reported zero pending packets despite different data. Retrying in the original group delivered six missing copies. A second pass sent none. All three nodes agreed on 45 rows and 45 packets. The 72-hour gate remains open.
+
 ## Three-writer recovery
 
 The [v0.3.0 preview](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.3.0) was built twice from clean checkouts of [d65f97a](https://github.com/cuipengdba/PGMultiMasterSync/commit/d65f97a4b34b4c2cc785854f6702d6d5ded7a244). The Linux amd64 archives matched byte for byte. A fresh download passed the checksum and local example tests on PostgreSQL 18.7. The release binary also passed the relay and managed tests with stock pgactive 2.1.10. See the [checksums and test record](../acceptance/v0.3.0.md). This preview is unsigned.
@@ -41,7 +47,7 @@ The previous soak stopped at round three because one delivery fell back to direc
 
 ## Disconnect regression
 
-In v0.4 development builds a missing publish acknowledgement triggers one retry of the identical sealed bytes on the same publisher. Each direction has one extra attempt per round across all pages. Successful delivery reports `publish_retries` when used. Each attempt shares a twelve-second window between publication and reads, subject to the original pair and caller deadlines. A second timeout still reports `relay-publish-timeout`. A rejected publication, mismatched packet or caller cancellation does not trigger this retry.
+In v0.4.0 a missing publish acknowledgement triggers one retry of the identical sealed bytes on the same publisher. Each direction has one extra attempt per round across all pages. Successful delivery reports `publish_retries` when used. Each attempt shares a twelve-second window between publication and reads, subject to the original pair and caller deadlines. A second timeout still reports `relay-publish-timeout`. A rejected publication, mismatched packet or caller cancellation does not trigger this retry.
 
 The [optional patch](../../deploy/pgactive/patches/apply.sh) applies to a disposable source export of pgactive commit `c3829ddb81c8c8e927b6e5a0baba3b1a016fcb52`. Run it with Bash and the export directory as its only argument, before building pgactive. The script verifies the file before and after applying the change. Keep the upstream [license](../../deploy/pgactive/patches/LICENSE) and [notice](../../deploy/pgactive/patches/NOTICE). Run `make timeout-reference PGACTIVE_BUNDLE=/path/to/original.tgz` and `make timeout-test PGACTIVE_BUNDLE=/path/to/patched.tgz` in the project root. Both targets use disposable offline containers. See [results and limitations](../acceptance/relay-timeout.md).
 

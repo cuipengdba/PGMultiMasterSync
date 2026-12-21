@@ -7,6 +7,7 @@ DECLARE
     before_image jsonb := nullif(e->'old','null'::jsonb);
     after_image jsonb := nullif(e->'new','null'::jsonb);
     base jsonb := e->'parents';
+    prior pgmms.versions%ROWTYPE;
     current_clock jsonb;
     id_key jsonb;
     target text;
@@ -16,6 +17,7 @@ DECLARE
     merged jsonb;
     stored jsonb;
     k text;
+    field text;
     op text := e->>'op';
 BEGIN
     SELECT * INTO STRICT t FROM pgmms.tables WHERE table_id=(e->>'entity')::uuid;
@@ -27,8 +29,8 @@ BEGIN
        OR jsonb_typeof(base) IS DISTINCT FROM 'object' THEN
         RAISE EXCEPTION 'malformed event';
     END IF;
-    SELECT clock INTO current_clock FROM pgmms.versions WHERE entity_id=t.table_id AND row_key=id_key;
-    current_clock := coalesce(current_clock,'{}'::jsonb);
+    SELECT * INTO prior FROM pgmms.versions WHERE entity_id=t.table_id AND row_key=id_key;
+    current_clock := coalesce(prior.clock,'{}'::jsonb);
     IF EXISTS (SELECT FROM jsonb_each_text(base) b WHERE coalesce((current_clock->>b.key)::bigint,0)<b.value::bigint) THEN
         RAISE SQLSTATE 'P1001' USING MESSAGE='missing predecessor';
     END IF;
@@ -45,15 +47,23 @@ BEGIN
             RAISE SQLSTATE 'P1002' USING MESSAGE='row image mismatch';
         END IF;
     ELSE
-        IF op<>'UPDATE' OR current_image IS NULL OR current_image=before_image THEN
+        IF op<>'UPDATE' OR current_image IS NULL THEN
             RAISE SQLSTATE 'P1002' USING MESSAGE='concurrent row change';
         END IF;
-        -- Three-way merge. A changed field may be retained if both writers
-        -- chose the exact same value. Never synthesize business arithmetic.
+        IF EXISTS (SELECT FROM jsonb_each_text(prior.barrier) b
+                    WHERE coalesce((base->>b.key)::bigint,0)<b.value::bigint) THEN
+            RAISE SQLSTATE 'P1002' USING MESSAGE='row boundary changed';
+        END IF;
+        -- A field may have changed and then returned to its original value.
+        -- Coalesce equal outcomes, otherwise check all writers since base.
         merged := current_image;
         FOR k IN SELECT jsonb_object_keys(after_image) LOOP
             IF after_image->k IS DISTINCT FROM before_image->k THEN
-                IF current_image->k IS DISTINCT FROM before_image->k AND current_image->k IS DISTINCT FROM after_image->k THEN
+                SELECT c->>'id' INTO STRICT field FROM jsonb_array_elements(t.wire) c WHERE c->>'name'=k;
+                IF current_image->k IS DISTINCT FROM after_image->k AND (
+                    current_image->k IS DISTINCT FROM before_image->k OR
+                    EXISTS (SELECT FROM jsonb_each_text(prior.edits->field) b
+                        WHERE coalesce((base->>b.key)::bigint,0)<b.value::bigint)) THEN
                     RAISE SQLSTATE 'P1002' USING MESSAGE='overlapping edit';
                 END IF;
                 merged := jsonb_set(merged,ARRAY[k],after_image->k);
@@ -75,9 +85,8 @@ BEGIN
     IF op<>'DELETE' AND stored IS DISTINCT FROM merged THEN
         RAISE SQLSTATE 'P1002' USING MESSAGE='value conversion changed data';
     END IF;
-    INSERT INTO pgmms.versions(entity_id,row_key,clock,deleted) VALUES(
-      t.table_id,id_key,current_clock||jsonb_build_object(origin_id::text,(e->>'id')::bigint),op='DELETE')
-      ON CONFLICT(entity_id,row_key) DO UPDATE SET clock=excluded.clock,deleted=excluded.deleted;
+    PERFORM pgmms.record_version(t.table_id,id_key,t.wire,prior,origin_id::text,
+        (e->>'id')::bigint,before_image,after_image);
 END $$;
 
 -- include decision.sql

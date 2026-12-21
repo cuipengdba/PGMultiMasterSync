@@ -29,13 +29,19 @@ pgmms run --peers @a,@b,@c --once
 bash deploy/pgactive/managed.sh run /var/lib/pgmms/relay
 ```
 
-Version 0.3.0 reports `elapsed_ms` per pair. An interrupted `run --once` returns a failure and attempts to print the pairs it reached. Preserve its output, confirm the process stopped and retry with the same services. Compare per-origin batches and row values ordered by primary key. In the [three-guest trial](../acceptance/three-guests.md), the v0.2.0 run timed out on round six. All nodes had 17 rows and zero pending packets, but different rows were missing. A normal retry delivered three missing copies and the next sent none. All nodes then had 18 matching rows. This run failed the 72-hour gate.
+Since v0.3.0, the worker reports `elapsed_ms` per pair. An interrupted `run --once` returns a failure and attempts to print the pairs it reached. Preserve its output, confirm the process stopped and retry with the same services. Compare per-origin batches and row values ordered by primary key. In the [three-guest trial](../acceptance/three-guests.md), the v0.2.0 run timed out on round six. All nodes had 17 rows and zero pending packets, but different rows were missing. A normal retry delivered three missing copies and the next sent none. All nodes then had 18 matching rows. This run failed the 72-hour gate.
 
 An idle exchange reads each node once. It skips application locks and empty writes when both histories are current and membership needs no update. Gaps inside retained sequences, a receiver ahead of the source or inactive peers cause failure. Keep the history for diagnosis if retries fail. Do not edit positions. Inventory scans grow with retained history and cannot verify row contents.
 
+## Which changes can merge
+
+Version 0.4.0 tracks the most recent edit by each writer per stable column ID. Suppose A changes quantity from 1 to 2 and back to 1 while offline B changes 1 to 3. A quarantines B's entire transaction with `overlapping edit`. A change to a different column can still merge. Concurrent writes of the same value, including SQL NULL, retain both writers' histories.
+
+Reusing a key after deletion or choosing a whole row in a decision establishes a new row boundary. An update based on an earlier version is quarantined with `row boundary changed`, even on a different column. These cases have no simple decision ID. Preserve the databases and review the original transactions and dependencies before intervening.
+
 ## Manual decisions
 
-Use the v0.4 development build in a private lab. Back up v0.3.0 databases, stop older workers and repeat `init` on every node with its original label and an existing registered table. This installs the handlers and local audit table without replacing the identity. Start the new worker after all nodes are upgraded. An older binary cannot consume decisions.
+New groups install the handlers automatically. Test upgrades from v0.3.0 or an earlier development build on isolated copies. Pause writers, finish sync with the old build and verify matching data and row versions with no unresolved transactions. Stop old workers and back up all databases. Run the same new binary's `init` on each database with its original label and a registered table. The migration locks registered tables, sets an initial boundary at each existing row clock and preserves identities and audit records. The new binary refuses exchanges with databases missing this migration. Resume replication and writes only after every node is upgraded. Keep old workers stopped.
 
 Run `pgmms conflicts --db @a` on the founder. The list omits keys and row images. An eligible case has two different writers, one event per transaction and identical parents and old row. Wait for any missing predecessor. Known third contenders or multi-event transactions require further review.
 

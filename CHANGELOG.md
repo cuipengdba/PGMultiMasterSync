@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.en.md) · [发布包](https://github.com/cuipengdba/PGMultiMasterSync/releases)
 
+## v0.4.0 · 并发冲突处理预览
+
+- 新增 [`conflicts` 和 `resolve`](docs/SYNC.md#人工裁决)。默认隐藏行值，导出和裁决留有审计，接收端验证原始分支和当前版本。
+- 修复旧值被改回、主键被复用时，离线更新可能覆盖本地修改的问题。按列和来源记录修改，整行裁决也会阻止旧分支继续合并。见[三台虚拟机验证](docs/acceptance/conflicts.md)。
+- 发布回执超时后，向同一传输库原样重试一次。[第 15 轮超时后补传成功](docs/acceptance/relay-timeout.md#第-15-轮中断与原组补传)，连续运行验收仍未通过。
+- 仅限隔离测试。升级前停写、同步并备份，全组重跑 `init`。不支持混用版本。预览包未签名。
+
 ## v0.3.0 · 三节点同步预览
 
 - 新增[三套独立传输库的托管脚本](deploy/pgactive/README.md)。一台控制机维护六向复制，pgactive 2.1.10 需另行安装。

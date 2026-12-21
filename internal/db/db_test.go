@@ -10,7 +10,8 @@ import (
 func TestDecisionInstall(t *testing.T) {
 	b, err := script("init")
 	if err != nil || bytes.Contains(b, []byte("-- include ")) ||
-		bytes.Count(b, []byte("CREATE FUNCTION pgmms.apply_decision(")) != 1 ||
+		bytes.Count(b, []byte("CREATE FUNCTION pgmms.record_version(")) != 1 ||
+		bytes.Count(b, []byte("CREATE OR REPLACE FUNCTION pgmms.apply_decision(")) != 1 ||
 		!bytes.Contains(b, []byte("CREATE OR REPLACE FUNCTION pgmms.drain()")) {
 		t.Fatal("incomplete decision upgrade script", err)
 	}

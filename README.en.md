@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-[![Version](https://img.shields.io/badge/version-v0.3.0-blue)](CHANGELOG.en.md)
+[![Version](https://img.shields.io/badge/version-v0.4.0-blue)](CHANGELOG.en.md)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.7+-336791)](docs/en/README.md)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8)](go.mod)
 [![CI](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml/badge.svg)](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml)
@@ -11,7 +11,7 @@
 
 [Downloads](https://github.com/cuipengdba/PGMultiMasterSync/releases) · [Documentation](docs/en/README.md) · [Roadmap](ROADMAP.en.md)
 
-## [v0.3.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.3.0) · Three-writer preview
+## [v0.4.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.4.0) · Conflict resolution preview
 
 Write independently to three PostgreSQL databases. One Linux controller manages three local pgactive relay instances. If a business database goes offline, the other two can exchange changes directly. Once the original database returns, the controller replays missing transactions. Use isolated test databases. The 72-hour test is still outstanding.
 
@@ -27,9 +27,11 @@ bash deploy/pgactive/managed.sh run /var/lib/pgmms/relay
 
 The controller can rebuild relay clusters after confirmed WAL removal if the members and business histories agree. Unknown memberships or incompatible schemas need investigation.
 
-## v0.4 development
+## Concurrent writes to a row
 
-The development branch adds [conflict review and decisions](docs/en/SYNC.md#manual-decisions). For two single-event writes with a shared base, the founder can select one complete row version. Peers receive the decision through the replication stream. Multi-event transactions and known three-way conflicts stay quarantined. These commands are unavailable in the v0.3.0 download.
+Disjoint edits can merge. The [history checks](docs/en/SYNC.md#which-changes-can-merge) protect deliberate reversions, reused keys and whole-row decisions from late writes. Run `pgmms conflicts --db @a` to inspect quarantined transactions.
+
+For two single-event writes with a shared base, the founder can select one complete row version. Peers receive that decision through replication. Multi-event transactions and known three-way conflicts stay quarantined. Read the [upgrade and review steps](docs/en/SYNC.md#manual-decisions) before changing an existing group.
 
 ## Quick start
 

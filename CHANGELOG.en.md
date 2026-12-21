@@ -2,6 +2,13 @@
 
 [中文](CHANGELOG.md)
 
+## v0.4.0 · Conflict resolution preview
+
+- Added [`conflicts` and `resolve`](docs/en/SYNC.md#manual-decisions). Listings omit row values. Exports and decisions leave an audit record. Receivers verify the original branches and the current row.
+- Fixed stale updates overwriting local changes after field reversions or key reuse. Column history and whole-row decisions protect against late writes. See the [three-VM results](docs/acceptance/conflicts.md).
+- Retry a missing publish acknowledgement once on the same relay. The development soak timed out in round 15. A retry recovered the missing transactions. The 72-hour gate remains open.
+- Unsigned lab preview. Pause writes, synchronize, back up and repeat `init` across the group before resuming. Mixed versions are unsupported.
+
 ## v0.3.0 · Three-writer preview
 
 - One Linux controller manages three dedicated relay instances and six directions. Install pgactive 2.1.10 separately.

@@ -17,7 +17,7 @@ func script(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, part := range []string{"mesh", "apply", "decision", "bootstrap"} {
+	for _, part := range []string{"mesh", "version", "apply", "decision", "bootstrap"} {
 		marker := []byte("-- include " + part + ".sql")
 		if bytes.Contains(b, marker) {
 			src, e := queries.ReadFile("sql/" + part + ".sql")
@@ -69,6 +69,11 @@ SET LOCAL bytea_output='hex';
 SET LOCAL row_security=off;
 SET LOCAL client_min_messages=warning;
 `)
+	switch action {
+	case "invite", "snapshot", "hello", "export", "receive", "conflicts", "resolve":
+		// Refuse old handlers before redeeming an invitation or moving data.
+		sql.WriteString("SELECT barrier, edits FROM pgmms.versions LIMIT 0;\n")
+	}
 	if action == "pull" {
 		// Polling passes only the group, origin and batch range. Bind a single
 		// protocol parameter instead of writing temp objects on every poll.

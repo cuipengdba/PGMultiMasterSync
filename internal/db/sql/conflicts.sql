@@ -1,7 +1,7 @@
 -- Deliberately omit row keys, images, raw server errors and credentials.
 WITH cases AS MATERIALIZED (
     SELECT p.origin,p.batch,m.label,p.state,
-        CASE WHEN p.reason IN ('predecessor','concurrent row change','overlapping edit',
+        CASE WHEN p.reason IN ('predecessor','concurrent row change','overlapping edit','row boundary changed',
                     'row image mismatch','stale revision','value conversion changed data',
                     'decision no longer matches branches','decision row changed','invalid decision')
              THEN p.reason ELSE 'requires investigation' END AS reason,

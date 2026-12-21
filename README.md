@@ -2,7 +2,7 @@
 
 **语言 / Language**　[简体中文](README.md) | [English](README.en.md)
 
-[![Version](https://img.shields.io/badge/version-v0.3.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v0.4.0-blue)](CHANGELOG.md)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.7+-336791)](docs/DEPLOY.md)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8)](go.mod)
 [![CI](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml/badge.svg)](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml)
@@ -11,7 +11,7 @@
 
 [下载](https://github.com/cuipengdba/PGMultiMasterSync/releases) · [快速开始](docs/SYNC.md) · [文档索引](docs/README.md) · [版本路线图](ROADMAP.md)
 
-## [v0.3.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.3.0) · 三节点同步预览
+## [v0.4.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.4.0) · 并发冲突处理预览
 
 三个 PostgreSQL 18 业务库可以独立写入。配置好服务和一次性邀请后，一台 Linux 控制机负责启动三个 pgactive 传输实例。一个业务库停机时，另外两个仍可直传。原库重启后，控制器自动补齐缺少的事务。**仅用于隔离实验。连续 72 小时验收尚未通过。**
 
@@ -37,9 +37,11 @@ flowchart LR
 | 传输槽因 WAL 清理而失效 | 在身份和事务历史可核对时，托管模式可直传、重建传输组并验证切回 |
 | 成员异常、结构不兼容 | 未知成员或结构不一致时停止相关同步。自动回归和结构转换见[路线图](ROADMAP.md) |
 
-## v0.4 开发进度
+## 多个节点同时改一行
 
-开发分支提供[冲突查看、导出与裁决](docs/SYNC.md#人工裁决)。两条分支有共同的旧版本，且两笔事务各含一个事件时，可在发起节点明确选择保留哪一行。裁决按事务同步。涉及第三个已知冲突分支或跨行事务时，继续隔离。v0.3.0 下载包不含这些命令。
+不同列可自动合并。同一列被改回旧值、主键被删除后复用、离线分支在裁决后才送达时，系统会检查[修改历史](docs/SYNC.md#哪些修改可以合并)，隔离可能覆盖本地修改的事务。先用 `pgmms conflicts --db @a` 查看原因。
+
+若两条分支有共同旧版本且各含一个事件，可在发起节点[导出并选择保留哪一整行](docs/SYNC.md#人工裁决)。第三方竞争或多事件冲突继续隔离。升级前请先阅读[停写和重复登记步骤](docs/SYNC.md#人工裁决)。
 
 ## 快速开始
 

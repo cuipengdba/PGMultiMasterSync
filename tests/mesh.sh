@@ -123,6 +123,10 @@ check b 'SELECT count(*)=2 FROM items WHERE id IN (60,61)'
 echo 'PASS: lower event ID committed after a higher one'
 
 "$bin" invite --db @a | "$bin" join --db @c --node C --from @a
+history="SELECT jsonb_agg(to_jsonb(v) ORDER BY entity_id,row_key) FROM pgmms.versions v"
+[[ $(sql a -c "$history") == "$(sql c -c "$history")" ]]
+check c "SELECT bool_or(edits<>'{}') AND bool_or(deleted AND barrier=clock) FROM pgmms.versions"
+echo 'PASS: snapshot preserved column edits and tombstone boundaries'
 check b 'SELECT count(*)=2 FROM pgmms.members'
 "$bin" run --peers @a,@b,@c --once
 check b 'SELECT count(*)=3 FROM pgmms.members'

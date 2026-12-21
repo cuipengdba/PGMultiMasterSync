@@ -5,6 +5,7 @@
 | 我想做什么 | 文档 |
 |---|---|
 | 双向同步、冲突与追赶 | [同步实验](SYNC.md) · [直传协议](protocol.md) |
+| 查看冲突、选择保留的版本或升级旧组 | [人工裁决](SYNC.md#人工裁决) · [三台虚拟机验证](acceptance/conflicts.md) |
 | 核对独立 pgactive 通道和 WAL 失效实验 | [传输实验与复现](../deploy/pgactive/README.md) |
 | 三个业务节点中有一台停机 | [三台虚拟机的追赶记录与复现](acceptance/managed-t01.md) |
 | 用独立数据库验证写入与回滚 | [十分钟示例](QUICKSTART.md) |

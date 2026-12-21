@@ -69,26 +69,40 @@ date -u
 candidate=$bin
 if [[ -n ${PGMMS_PREVIOUS:-} ]]; then
     bin=$PGMMS_PREVIOUS
-    [[ $("$bin" version) == 'pgmms 0.3.0' ]]
+    old=$("$bin" version)
+    [[ $old == 'pgmms 0.3.0' || $old == 'pgmms 0.4.0-dev' ]]
 fi
 sql a "CREATE TABLE items(id integer PRIMARY KEY,note text,qty integer,payload text);
        INSERT INTO items VALUES(1,'seed',1,NULL),(2,'row',2,NULL),(3,'delete',3,NULL)"
 "$bin" init --db @a --node A --table public.items
 for n in b c;do "$bin" invite --db @a | "$bin" join --db "@$n" --node "${n^^}" --from @a;done
+if [[ -n ${PGMMS_PREVIOUS:-} ]]; then
+    sql a "UPDATE items SET qty=5 WHERE id=2"
+    if [[ $old == 'pgmms 0.4.0-dev' ]]; then
+        sql c "INSERT INTO pgmms.review_log(case_id,action) VALUES('prior-audit','export')"
+    fi
+fi
 round
 before=$(sql a "SELECT node_id,group_id,pgmms.digest(pgmms.manifest()) FROM pgmms.node,pgmms.mesh")
 if [[ -n ${PGMMS_PREVIOUS:-} ]]; then
-    check a "SELECT to_regclass('pgmms.review_log') IS NULL"
+    check a "SELECT NOT EXISTS(SELECT FROM pg_attribute WHERE attrelid='pgmms.versions'::regclass AND attname='barrier')"
     reject "$candidate" conflicts --db @a
+    reject "$candidate" sync --db @a --peer @b
     reject "$candidate" init --db @a --node Wrong --table public.items
-    check a "SELECT to_regclass('pgmms.review_log') IS NULL"
+    check a "SELECT NOT EXISTS(SELECT FROM pg_attribute WHERE attrelid='pgmms.versions'::regclass AND attname='barrier')"
 fi
 bin=$candidate
 for n in a b c; do
     sql "$n" "ALTER TABLE items ALTER COLUMN payload SET STORAGE EXTERNAL"
     "$bin" init --db "@$n" --node "${n^^}" --table public.items >/dev/null
     check "$n" "SELECT to_regclass('pgmms.review_log') IS NOT NULL"
+    if [[ -n ${PGMMS_PREVIOUS:-} ]]; then
+        check "$n" "SELECT clock<>'{}' AND barrier=clock AND edits='{}' FROM pgmms.versions WHERE row_key=jsonb_build_object('id',2)"
+    fi
 done
+if [[ ${old:-} == 'pgmms 0.4.0-dev' ]]; then
+    check c "SELECT count(*)=1 FROM pgmms.review_log WHERE case_id='prior-audit'"
+fi
 [[ $(sql a "SELECT node_id,group_id,pgmms.digest(pgmms.manifest()) FROM pgmms.node,pgmms.mesh") == "$before" ]]
 echo 'PASS: repeat registration preserved identities and manifest'
 
@@ -214,4 +228,49 @@ reject resolve "$stale" B
 check a "SELECT qty=3 FROM items WHERE id=5"
 check a "SELECT count(*)=4 FROM pgmms.review_log WHERE action='resolve'"
 echo 'PASS: stale decision refused without overwriting later local work'
+
+# A visible value alone cannot tell whether the row was replaced or a
+# writer deliberately restored that value. Keep B offline during a decision.
+sql a "INSERT INTO items SELECT g,'seed',1,NULL FROM generate_series(10,15) g"
+reject sync a b  # Earlier negative cases are still pending.
+sql a "UPDATE items SET note='chosen' WHERE id=14"
+sql b "UPDATE items SET note='superseded' WHERE id=14"
+reject sync a b
+final_case=$(open_case)
+resolve "$final_case" A >/dev/null
+sql b "UPDATE items SET qty=3 WHERE id=14"
+sql a "BEGIN; UPDATE items SET qty=2 WHERE id=10;
+       UPDATE items SET qty=1,note='reverted' WHERE id=10; COMMIT"
+sql a "BEGIN; DELETE FROM items WHERE id=11;
+       INSERT INTO items VALUES(11,'replacement',1,NULL); COMMIT"
+sql b "BEGIN; UPDATE items SET note='must-roll-back' WHERE id=15;
+       UPDATE items SET qty=3 WHERE id=10; COMMIT"
+sql b "UPDATE items SET qty=3 WHERE id=11"
+sql a "BEGIN; UPDATE items SET note=NULL WHERE id=12;
+       UPDATE items SET note='seed' WHERE id=12; COMMIT"
+sql b "UPDATE items SET qty=4 WHERE id=12"
+for n in a b;do sql "$n" "UPDATE items SET note=NULL WHERE id=13";done
+reject sync a b
+values=$(sql a "SELECT string_agg(id||'='||qty,',' ORDER BY id) FROM items WHERE id IN (10,11,14)")
+echo "A after late writes: $values"
+[[ $values == '10=1,11=1,14=1' ]]
+check a "SELECT note='seed' FROM items WHERE id=15"
+check a "SELECT count(*)=1 FROM pgmms.packets WHERE state='conflict' AND reason='overlapping edit'
+           AND body->'events'->1->'new'->>'id'='10'"
+check a "SELECT count(*)=2 FROM pgmms.packets WHERE state='conflict' AND reason='row boundary changed'
+           AND body->'events'->0->'new'->>'id' IN ('11','14')"
+check b "SELECT count(*)=3 FROM items WHERE id IN (10,11,14) AND qty=3"
+"$bin" conflicts --db @a >summary.json
+grep -q 'row boundary changed' summary.json
+if grep -Eq '"id":|must-roll-back|replacement|reverted|superseded' summary.json; then exit 1; fi
+echo 'PASS: stale edits after field reversion, key reuse and decision quarantined atomically'
+for n in a b;do
+    check "$n" "SELECT note='seed' AND qty=4 FROM items WHERE id=12"
+    check "$n" "SELECT note IS NULL FROM items WHERE id=13"
+    check "$n" "SELECT count(*)=2 FROM pgmms.versions v CROSS JOIN LATERAL jsonb_each(v.edits) f
+                CROSS JOIN LATERAL jsonb_each(f.value) e WHERE row_key=jsonb_build_object('id',13)"
+done
+history="SELECT jsonb_agg(to_jsonb(v) ORDER BY row_key) FROM pgmms.versions v WHERE row_key->>'id' IN ('12','13')"
+[[ $(sql a "$history") == "$(sql b "$history")" ]]
+echo 'PASS: disjoint edits after reversion and concurrent identical NULLs retain both histories'
 date -u
