@@ -4,6 +4,7 @@ DO $$ BEGIN
         RAISE EXCEPTION 'issue invitations on the founding node';
     END IF;
     PERFORM pgmms.manifest();
+    -- include check_history.sql
 END $$;
 WITH seed AS MATERIALIZED (
     SELECT replace(gen_random_uuid()::text || gen_random_uuid()::text,'-','') token

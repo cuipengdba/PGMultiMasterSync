@@ -17,6 +17,18 @@ func TestDecisionInstall(t *testing.T) {
 	}
 }
 
+func TestHistoryBeforeSeal(t *testing.T) {
+	for _, name := range []string{"invite", "snapshot", "export", "resolve"} {
+		b, err := script(name)
+		check := bytes.Index(b, []byte("RAISE EXCEPTION 'missing transaction history'"))
+		seal := bytes.Index(b, []byte("PERFORM pgmms.seal()"))
+		if err != nil || bytes.Contains(b, []byte("-- include ")) || check < 0 ||
+			(name != "invite" && seal < check) {
+			t.Errorf("missing history guard in %s: %v", name, err)
+		}
+	}
+}
+
 func TestPSQLInvocation(t *testing.T) {
 	r := Request{Command: "init", Node: "A", Database: "shop", Table: "public.test"}
 	args := arguments(r)

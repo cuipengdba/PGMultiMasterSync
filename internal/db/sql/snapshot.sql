@@ -9,6 +9,15 @@ BEGIN
     UPDATE pgmms.invites SET redeemed_by=peer
       WHERE digest=sha256(convert_to(request->>'token','UTF8')) AND redeemed_by IS NULL AND expires_at>clock_timestamp();
     IF NOT FOUND THEN RAISE EXCEPTION 'invalid or expired invitation'; END IF;
+    -- The history may have changed since invitation. Roll back redemption
+    -- here, before sealing, adding a member or sending an unusable snapshot.
+    -- include check_history.sql
+    IF EXISTS (SELECT FROM pgmms.packets p WHERE p.digest IS DISTINCT FROM pgmms.digest(p.body)
+        OR p.body->>'group' IS DISTINCT FROM (SELECT group_id::text FROM pgmms.mesh)
+        OR p.body->>'origin' IS DISTINCT FROM p.origin::text OR p.body->>'batch' IS DISTINCT FROM p.batch::text
+        OR p.body->>'tx' IS DISTINCT FROM p.tx) THEN
+        RAISE EXCEPTION 'invalid snapshot history';
+    END IF;
     PERFORM pgmms.seal();
     INSERT INTO pgmms.members(member_id,label) VALUES(peer,request->>'label');
     FOR t IN SELECT * FROM pgmms.tables ORDER BY relid LOOP

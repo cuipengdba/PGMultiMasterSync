@@ -122,7 +122,32 @@ wait "$writer"
 check b 'SELECT count(*)=2 FROM items WHERE id IN (60,61)'
 echo 'PASS: lower event ID committed after a higher one'
 
-"$bin" invite --db @a | "$bin" join --db @c --node C --from @a
+# Lose history after issuing a ticket. Only damage this disposable founder.
+# Keep a complete copy outside the replication scope for exact restoration.
+"$bin" invite --db @a >late-ticket
+sql a -c 'CREATE TABLE saved_packets AS TABLE pgmms.packets'
+through=$(sql a -c 'SELECT next_batch-1 FROM pgmms.mesh')
+((through>1))
+for missing in 1 "$through";do
+    sql a -c "DELETE FROM pgmms.packets WHERE origin=(SELECT node_id FROM pgmms.node) AND batch=$missing"
+    reject "$bin" invite --db @a
+    reject "$bin" join --db @c --node C --from @a <late-ticket
+    check c "SELECT to_regnamespace('pgmms') IS NULL"
+    check a "SELECT next_batch=$through+1 AND (SELECT count(*) FROM pgmms.members)=2
+             AND (SELECT count(*) FROM pgmms.invites WHERE redeemed_by IS NULL)=1
+             AND NOT EXISTS(SELECT FROM pgmms.packets WHERE origin=(SELECT node_id FROM pgmms.node) AND batch=$missing)
+             FROM pgmms.mesh"
+    sql a -c "INSERT INTO pgmms.packets SELECT * FROM saved_packets WHERE origin=(SELECT node_id FROM pgmms.node) AND batch=$missing"
+done
+sql a -c "UPDATE pgmms.packets SET digest='damaged' WHERE origin=(SELECT node_id FROM pgmms.node) AND batch=1"
+reject "$bin" join --db @c --node C --from @a <late-ticket
+check c "SELECT to_regnamespace('pgmms') IS NULL"
+check a "SELECT count(*)=2 FROM pgmms.members"
+sql a -c "UPDATE pgmms.packets p SET digest=s.digest FROM saved_packets s WHERE (p.origin,p.batch)=(s.origin,s.batch) AND p.digest='damaged'"
+check a "SELECT NOT EXISTS(TABLE saved_packets EXCEPT TABLE pgmms.packets) AND NOT EXISTS(TABLE pgmms.packets EXCEPT TABLE saved_packets)"
+sql a -c 'DROP TABLE saved_packets'
+"$bin" join --db @c --node C --from @a <late-ticket
+echo 'PASS: missing first or last packet and damaged digest blocked bootstrap without consuming the invitation'
 history="SELECT jsonb_agg(to_jsonb(v) ORDER BY entity_id,row_key) FROM pgmms.versions v"
 [[ $(sql a -c "$history") == "$(sql c -c "$history")" ]]
 check c "SELECT bool_or(edits<>'{}') AND bool_or(deleted AND barrier=clock) FROM pgmms.versions"

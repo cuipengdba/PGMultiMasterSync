@@ -41,6 +41,7 @@ BEGIN
         RETURN jsonb_build_object('id',case_id,'case',spec,'originals',originals);
     END IF;
     IF keep NOT IN (spec->'first'->>'node',spec->'second'->>'node') THEN RAISE EXCEPTION 'unknown branch'; END IF;
+    -- include check_history.sql
     PERFORM pgmms.seal();
     UPDATE pgmms.mesh SET next_batch=next_batch+1 RETURNING next_batch-1 INTO STRICT seq;
     packet:=jsonb_build_object('origin',self,'batch',seq,'tx',tx_key,'group',cluster_id,'events','[]'::jsonb,

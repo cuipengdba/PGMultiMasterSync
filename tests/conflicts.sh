@@ -141,6 +141,19 @@ reject resolve "$(printf %064d 0)" B
 "$bin" conflicts --db @a --export "$case1" >branches.json
 grep -q 'private-alpha' branches.json
 grep -q 'private-bravo' branches.json
+if [[ $# == 0 ]]; then
+    # In the disposable container only, remove an unrelated sealed batch.
+    # A decision must not reseal its events under a new batch number.
+    next=$(sql a 'SELECT next_batch FROM pgmms.mesh')
+    sql a "CREATE TABLE saved_packet AS SELECT * FROM pgmms.packets WHERE origin=(SELECT node_id FROM pgmms.node) AND batch=1;
+           DELETE FROM pgmms.packets WHERE origin=(SELECT node_id FROM pgmms.node) AND batch=1"
+    check a "SELECT count(*)=1 FROM saved_packet"
+    reject resolve "$case1" B
+    check a "SELECT next_batch=$next AND NOT EXISTS(SELECT FROM pgmms.packets WHERE body ? 'decision')
+             AND NOT EXISTS(SELECT FROM pgmms.review_log WHERE action='resolve') FROM pgmms.mesh"
+    sql a "INSERT INTO pgmms.packets TABLE saved_packet; DROP TABLE saved_packet"
+    echo 'PASS: history gap prevents sealing a decision without changing the local counter'
+fi
 resolve "$case1" B | grep -Eq '"created": *true'
 resolve "$case1" B | grep -Eq '"created": *false'
 reject resolve "$case1" A

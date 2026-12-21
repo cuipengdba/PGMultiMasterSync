@@ -29,6 +29,8 @@ The controller can rebuild relay clusters after confirmed WAL removal if the mem
 
 ## Concurrent writes to a row
 
+> **v0.4.0 advisory**　If the worker reports missing transaction history, pause joins and decisions and preserve all databases. Joining with a gap can renumber an old transaction. The [development guard](docs/en/SYNC.md#history-gaps) blocks this path. Automatic archive recovery is still pending.
+
 Disjoint edits can merge. The [history checks](docs/en/SYNC.md#which-changes-can-merge) protect deliberate reversions, reused keys and whole-row decisions from late writes. Run `pgmms conflicts --db @a` to inspect quarantined transactions.
 
 For two single-event writes with a shared base, the founder can select one complete row version. Peers receive that decision through replication. Multi-event transactions and known three-way conflicts stay quarantined. Read the [upgrade and review steps](docs/en/SYNC.md#manual-decisions) before changing an existing group.

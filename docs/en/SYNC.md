@@ -33,6 +33,12 @@ Since v0.3.0, the worker reports `elapsed_ms` per pair. An interrupted `run --on
 
 An idle exchange reads each node once. It skips application locks and empty writes when both histories are current and membership needs no update. Gaps inside retained sequences, a receiver ahead of the source or inactive peers cause failure. Keep the history for diagnosis if retries fail. Do not edit positions. Inventory scans grow with retained history and cannot verify row contents.
 
+## History gaps
+
+If v0.4.0 reports missing transaction history, preserve all databases and archives and pause joins and decisions. A snapshot can mistake a previously sealed transaction for new work when the original packet is missing. In a disposable test, the founder had batches 1 and 2. Removing the first and joining C left both A and C with batches 2 and 3. Sync refused to proceed.
+
+The v0.5 development build checks continuity before issuing invitations and before sealing transactions for snapshots, transfer or decisions. Snapshot creation also verifies packet digests and identifiers. A failed check rolls back ticket redemption. This protects against spreading a known gap. Archive recovery and baseline repair are still pending. See the [test record](../acceptance/history-gap.md).
+
 ## Which changes can merge
 
 Version 0.4.0 tracks the most recent edit by each writer per stable column ID. Suppose A changes quantity from 1 to 2 and back to 1 while offline B changes 1 to 3. A quarantines B's entire transaction with `overlapping edit`. A change to a different column can still merge. Concurrent writes of the same value, including SQL NULL, retain both writers' histories.

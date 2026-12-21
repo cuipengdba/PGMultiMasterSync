@@ -7,6 +7,7 @@ BEGIN
        OR h->>'manifest' IS DISTINCT FROM pgmms.digest(pgmms.manifest()) THEN
         RAISE EXCEPTION 'peer identity, group or schema mismatch';
     END IF;
+    -- include check_history.sql
     PERFORM pgmms.seal();
 END $$;
 WITH local AS (SELECT node_id,coalesce((pg_temp.input()->'received'->>node_id::text)::bigint,0) last FROM pgmms.node),

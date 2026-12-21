@@ -18,7 +18,7 @@ import (
 	"github.com/cuipengdba/PGMultiMasterSync/internal/db"
 )
 
-const version = "0.4.0"
+const version = "0.5.0-dev"
 const help = `PGMultiMasterSync | 多主同步预览版
 
   pgmms doctor --db shop [--table public.items]
