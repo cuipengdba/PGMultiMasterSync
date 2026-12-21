@@ -18,8 +18,8 @@ import (
 	"github.com/cuipengdba/PGMultiMasterSync/internal/db"
 )
 
-const version = "0.3.0"
-const help = `PGMultiMasterSync | 双向同步预览版
+const version = "0.4.0-dev"
+const help = `PGMultiMasterSync | 多主同步预览版
 
   pgmms doctor --db shop [--table public.items]
   pgmms init   --db shop --node A --table public.items
@@ -28,10 +28,13 @@ const help = `PGMultiMasterSync | 双向同步预览版
   pgmms join --db replica --from shop --node B < invite.txt
   pgmms sync --db shop --peer replica
   pgmms run --peers @a,@b,@c [--via @ta,@tb,@tc] [--once] [--interval 10s]
+  pgmms conflicts --db @a [--export CASE_ID]
+  pgmms resolve --db @a --conflict CASE_ID --keep NODE
   pgmms version
 
 使用 psql 和标准 PGHOST、PGPORT、PGUSER、PGPASSFILE 连接参数。
-join 需要空库。sync 执行一轮双向同步，远端可使用 @服务名。`
+join 需要空库。sync 执行一轮双向同步，远端可使用 @服务名。
+仅发起节点可裁决。--export 会输出两份敏感原始事务，请重定向至受保护文件。`
 
 var (
 	dbName    = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_-]{0,62}$`)
@@ -88,6 +91,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "run":
 		return supervise(ctx, args[1:], stdout, stderr)
+	case "conflicts", "resolve":
+		return review(ctx, args, stdout, stderr)
 	case "invite", "join", "sync":
 		return network(ctx, args, os.Stdin, stdout, stderr)
 	case "doctor", "init", "status":

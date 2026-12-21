@@ -14,10 +14,10 @@ integration:
 	mkdir -p bin
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms-linux-amd64 ./cmd/pgmms
 	docker run --rm --platform linux/amd64 --network none --user postgres \
-	  --tmpfs /tmp:rw,exec,size=1200m,mode=1777 \
+	  --tmpfs /tmp:rw,exec,size=1800m,mode=1777 \
 	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-linux-amd64,target=/opt/pgmms,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/tests,target=/tests,readonly" \
-	  --entrypoint bash $(PG_IMAGE) -ec 'bash /tests/integration.sh && bash /tests/mesh.sh'
+	  --entrypoint bash $(PG_IMAGE) -ec 'bash /tests/integration.sh && bash /tests/mesh.sh && bash /tests/conflicts.sh'
 
 .PHONY: package
 package:

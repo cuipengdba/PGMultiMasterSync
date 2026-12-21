@@ -151,7 +151,26 @@ report=$(once)
 assert_same '1=ax,2=b,3=cx,10=A,11=B,12=C,13=switch,14=retry,15=newA,16=newB,17=newC'
 idle=$(once)
 [[ $(grep -o '"transactions":0' <<<"$idle" | wc -l) == 6 ]]
+echo 'PASS: resumed generation 2, verified in-flight write, six pgactive paths, idle replay and stable business identities'
+
+# A decision is an ordinary coordinator batch, including on a replacement
+# relay group. No direct bypass, recapture or second generation change.
+sql a "UPDATE items SET note='left-version' WHERE id=1"
+sql b "UPDATE items SET note='right-version' WHERE id=1"
+if once >pending.json; then exit 1; fi
+grep -q '"state":"pending"' pending.json
+"$PGMMS" conflicts --db @a >summary.json
+case_id=$(grep -oE '"id": *"[a-f0-9]{64}"' summary.json | cut -d'"' -f4)
+[[ $case_id =~ ^[a-f0-9]{64}$ ]]
+"$PGMMS" resolve --db @a --conflict "$case_id" --keep B
+report=$(once)
+[[ $(grep -o '"path":"pgactive"' <<<"$report" | wc -l) == 2 && $report != *'"path":"direct'* ]]
+assert_same '1=right-version,2=b,3=cx,10=A,11=B,12=C,13=switch,14=retry,15=newA,16=newB,17=newC'
+for p in 17401 17402 17403; do
+    [[ $(relay 2 "$p" "SELECT count(*) FROM pgmms_relay.packets WHERE body ? 'decision'") == 1 ]]
+done
+[[ $(cat "$base/state") == 'pgmms-v1 active 2' ]]
 bash "$manager" stop "$base"
 for n in ta tb tc; do [[ ! -e $base/g2/$n/postmaster.pid ]]; done
 [[ $(business) == "$identity" ]]
-echo 'PASS: resumed generation 2, verified in-flight write, six pgactive paths, idle replay and stable business identities'
+echo 'PASS: a single decision reached both peers over the rebuilt pgactive group'

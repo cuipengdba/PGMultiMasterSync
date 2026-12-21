@@ -1,6 +1,6 @@
 -- Row versions are sparse maps of node UUID to the last event observed on
 -- this particular key. A delete keeps the map as a tombstone.
-CREATE FUNCTION pgmms.apply_event(origin_id uuid, e jsonb) RETURNS void
+CREATE OR REPLACE FUNCTION pgmms.apply_event(origin_id uuid, e jsonb) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     t pgmms.tables%ROWTYPE;
@@ -80,7 +80,9 @@ BEGIN
       ON CONFLICT(entity_id,row_key) DO UPDATE SET clock=excluded.clock,deleted=excluded.deleted;
 END $$;
 
-CREATE FUNCTION pgmms.drain() RETURNS int LANGUAGE plpgsql
+-- include decision.sql
+
+CREATE OR REPLACE FUNCTION pgmms.drain() RETURNS int LANGUAGE plpgsql
 SET search_path = pg_catalog, pg_temp AS $$
 DECLARE packet record; e jsonb; applied int:=0; progress boolean; failure text;
 BEGIN
@@ -91,9 +93,13 @@ BEGIN
             -- A subtransaction rolls back the entire source transaction,
             -- including earlier tables, if even its last change is blocked.
             BEGIN
-                FOR e IN SELECT value FROM jsonb_array_elements(packet.body->'events') LOOP
-                    PERFORM pgmms.apply_event(packet.origin,e);
-                END LOOP;
+                IF packet.body ? 'decision' THEN
+                    PERFORM pgmms.apply_decision(packet.origin,packet.body);
+                ELSE
+                    FOR e IN SELECT value FROM jsonb_array_elements(packet.body->'events') LOOP
+                        PERFORM pgmms.apply_event(packet.origin,e);
+                    END LOOP;
+                END IF;
                 UPDATE pgmms.packets SET state='applied',reason=NULL WHERE origin=packet.origin AND batch=packet.batch;
                 progress:=true;
                 applied:=applied+1;
@@ -103,6 +109,8 @@ BEGIN
                 WHEN SQLSTATE 'P1002' OR integrity_constraint_violation OR data_exception THEN
                     failure:=CASE WHEN SQLSTATE='P1002' THEN SQLERRM ELSE SQLSTATE END;
                     UPDATE pgmms.packets SET state='conflict',reason=failure WHERE origin=packet.origin AND batch=packet.batch;
+                    -- A decision earlier in this pass may now have both branches.
+                    progress:=true;
             END;
         END LOOP;
         EXIT WHEN NOT progress;

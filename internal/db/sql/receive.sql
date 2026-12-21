@@ -25,8 +25,19 @@ BEGIN
         IF (packet->>'origin')::uuid IS DISTINCT FROM actor
            OR packet->>'group' IS DISTINCT FROM r->>'group'
            OR pgmms.digest(packet) IS DISTINCT FROM item->>'digest'
-           OR coalesce(jsonb_array_length(packet->'events'),0)=0 THEN
+           OR packet->>'tx' IS NULL
+           OR jsonb_typeof(packet->'events') IS DISTINCT FROM 'array' THEN
             RAISE EXCEPTION 'invalid transaction packet';
+        END IF;
+        IF packet ? 'decision' THEN
+            IF actor IS DISTINCT FROM (SELECT coordinator FROM pgmms.mesh)
+               OR to_regclass('pgmms.review_log') IS NULL OR packet->'events'<>'[]'::jsonb
+               OR jsonb_typeof(packet->'decision') IS DISTINCT FROM 'object'
+               OR packet->>'tx' IS DISTINCT FROM ('decision/'||pgmms.digest(packet->'decision'->'case')) THEN
+                RAISE EXCEPTION 'invalid decision envelope';
+            END IF;
+        ELSIF jsonb_array_length(packet->'events')=0 OR (packet->>'tx') !~ '^[0-9]+$' THEN
+            RAISE EXCEPTION 'invalid event envelope';
         END IF;
         SELECT digest INTO prev FROM pgmms.packets WHERE origin=actor AND batch=seq;
         IF FOUND THEN

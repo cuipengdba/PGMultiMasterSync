@@ -27,6 +27,10 @@ bash deploy/pgactive/managed.sh run /var/lib/pgmms/relay
 
 The controller can rebuild relay clusters after confirmed WAL removal if the members and business histories agree. Unknown memberships or incompatible schemas need investigation.
 
+## v0.4 development
+
+The development branch adds [conflict review and decisions](docs/en/SYNC.md#manual-decisions). For two single-event writes with a shared base, the founder can select one complete row version. Peers receive the decision through the replication stream. Multi-event transactions and known three-way conflicts stay quarantined. These commands are unavailable in the v0.3.0 download.
+
 ## Quick start
 
 Install PostgreSQL 18.7 or a later 18.x version, psql, Go 1.25+ and Make. Use a test role with permission to create a database.

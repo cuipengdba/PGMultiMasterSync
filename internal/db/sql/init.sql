@@ -154,6 +154,13 @@ REVOKE ALL ON FUNCTION pgmms.capture() FROM PUBLIC;
 
 \endif
 
+-- Existing v0.2/v0.3 registrations can install the decision handlers by
+-- repeating init. The register check and these changes commit together.
+SELECT to_regclass('pgmms.review_log') IS NULL AS setup_decisions \gset
+\if :setup_decisions
+-- include apply.sql
+\endif
+
 CREATE OR REPLACE FUNCTION pgmms.register(target text) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $register$
 DECLARE

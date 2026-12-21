@@ -33,6 +33,23 @@ Version 0.3.0 reports `elapsed_ms` per pair. An interrupted `run --once` returns
 
 An idle exchange reads each node once. It skips application locks and empty writes when both histories are current and membership needs no update. Gaps inside retained sequences, a receiver ahead of the source or inactive peers cause failure. Keep the history for diagnosis if retries fail. Do not edit positions. Inventory scans grow with retained history and cannot verify row contents.
 
+## Manual decisions
+
+Use the v0.4 development build in a private lab. Back up v0.3.0 databases, stop older workers and repeat `init` on every node with its original label and an existing registered table. This installs the handlers and local audit table without replacing the identity. Start the new worker after all nodes are upgraded. An older binary cannot consume decisions.
+
+Run `pgmms conflicts --db @a` on the founder. The list omits keys and row images. An eligible case has two different writers, one event per transaction and identical parents and old row. Wait for any missing predecessor. Known third contenders or multi-event transactions require further review.
+
+```bash
+case_id='replace-with-the-64-character-case-id'
+umask 077
+review_dir=$(mktemp -d)
+pgmms conflicts --db @a --export "$case_id" > "$review_dir/branches.json"
+```
+
+Protect this file as business data. It contains both original transactions. Export and decision activity is recorded in the founder's `pgmms.review_log`. After reviewing both versions, use `pgmms resolve --db @a --conflict "$case_id" --keep B` to retain B's **entire row outcome**, including a deletion. Repeating that choice returns the existing decision. A conflicting second choice is refused.
+
+The regular worker propagates the decision. In a manual direct setup, run `pgmms run --peers @a,@b,@c --once`. Check the pending cases and data on each peer. Missing branches cause a wait. A stale decision cannot overwrite a later local revision. Offline writers can still have unseen changes. See the [three-guest test](../acceptance/conflicts.md).
+
 ## Preview limits
 
 This preview supports direct transfer and optional pgactive relays. It requires all database credentials on one trusted controller, loads the initial snapshot in memory and retains all history. Use small UTF8 test databases. No defaults, identity, user triggers, RLS, additional unique indexes, foreign keys, partitions, check constraints or unmanaged DDL. Roles, grants and secondary indexes are not cloned. Disjoint updates can merge. Conflicting transactions remain in pgmms.packets and cause a nonzero status. The local status does not certify remote consistency. No automated conflict decisions or production guarantees.
