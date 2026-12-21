@@ -1,7 +1,20 @@
+-- One statement, one snapshot. An event ID or transaction ID is never a
+-- commit watermark. Check the whole visible unsealed set, including late
+-- commits with smaller IDs. A count alone cannot prove a contiguous prefix.
+WITH spans AS MATERIALIZED (
+    SELECT origin, count(*) AS n, max(batch) AS last
+    FROM pgmms.packets GROUP BY origin
+)
 SELECT jsonb_build_object(
     'node',node_id,'group',group_id,'manifest',pgmms.digest(pgmms.manifest()),
-    'received',coalesce((SELECT jsonb_object_agg(origin::text,last) FROM (
-        SELECT origin,CASE WHEN count(*)=max(batch) THEN max(batch) ELSE 0 END AS last
-        FROM pgmms.packets WHERE origin<>node_id GROUP BY origin) s),'{}'::jsonb),
+    'coordinator',coordinator,
+    'active',coalesce((SELECT jsonb_object_agg(member_id::text,true)
+                         FROM pgmms.members WHERE state='active'),'{}'::jsonb),
+    'through',next_batch-1,
+    'pending',EXISTS(SELECT FROM pgmms.outbox e WHERE e.entity_id IS NOT NULL
+        AND NOT EXISTS (SELECT FROM pgmms.packets p WHERE p.origin=node_id AND p.tx=e.txid::text)),
+    'contiguous',NOT EXISTS(SELECT FROM spans WHERE n<>last)
+        AND coalesce((SELECT last FROM spans WHERE origin=node_id),0)=next_batch-1,
+    'received',coalesce((SELECT jsonb_object_agg(origin::text,last) FROM spans WHERE origin<>node_id),'{}'::jsonb),
     'unresolved',(SELECT count(*) FROM pgmms.packets WHERE state<>'applied'))
 FROM pgmms.node,pgmms.mesh;

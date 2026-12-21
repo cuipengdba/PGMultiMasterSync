@@ -137,11 +137,33 @@ func Join(ctx context.Context, target, source, label, token string) (json.RawMes
 }
 
 type hello struct {
-	Node, Group, Manifest string
-	Received              map[string]int64
-	Unresolved            int
+	Node, Group, Manifest, Coordinator string
+	Received                           map[string]int64
+	Active                             map[string]bool
+	Through                            int64
+	Pending                            *bool
+	Contiguous                         bool
+	Unresolved                         int
 }
+
+// Validate membership even if there is no payload to send. The founder
+// must still introduce new peers before two existing members talk to them.
+func (h hello) idleFor(target hello) bool {
+	if h.Pending == nil || *h.Pending || h.Through != target.Received[h.Node] {
+		return false
+	}
+	if h.Node == h.Coordinator {
+		for id := range h.Active {
+			if !target.Active[id] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 type delivery struct {
+	unresolved   int
 	Path         string `json:"path,omitempty"`
 	Source       string `json:"source"`
 	Target       string `json:"target"`
@@ -162,15 +184,27 @@ func inspect(ctx context.Context, database string) (hello, error) {
 	if json.Unmarshal(data, &h) != nil || h.Group == "" || h.Node == "" || h.Manifest == "" {
 		return h, errors.New("invalid peer identity")
 	}
+	if !h.Contiguous || h.Through < 0 || h.Pending == nil || h.Received == nil {
+		return h, errors.New("missing transaction history or incomplete inventory")
+	}
+	if !h.Active[h.Node] || !h.Active[h.Coordinator] {
+		return h, errors.New("inactive node or coordinator")
+	}
 	return h, nil
 }
 
 func deliver(ctx context.Context, from, to string, source, target hello, pair RelayPair) (delivery, error) {
-	d := delivery{Source: source.Node, Target: target.Node}
-	if source.Node == target.Node || source.Group != target.Group || source.Manifest != target.Manifest {
+	d := delivery{Source: source.Node, Target: target.Node, unresolved: target.Unresolved}
+	if source.Node == target.Node || source.Group != target.Group || source.Manifest != target.Manifest || source.Coordinator != target.Coordinator || !source.Active[target.Node] || !target.Active[source.Node] {
 		return d, errors.New("peer identity, group or schema mismatch")
 	}
 	start := target.Received[source.Node]
+	if start > source.Through {
+		return d, errors.New("receiver ahead of sender history")
+	}
+	if source.idleFor(target) {
+		return d, nil
+	}
 	high := int64(-1)
 	for {
 		request, _ := json.Marshal(map[string]any{"node": target.Node, "group": target.Group, "manifest": target.Manifest, "received": map[string]int64{source.Node: start}})
@@ -208,10 +242,14 @@ func deliver(ctx context.Context, from, to string, source, target hello, pair Re
 		if err != nil {
 			return d, err
 		}
-		var ack struct{ Received int64 }
-		if err = json.Unmarshal(receipt, &ack); err != nil || ack.Received < start+int64(len(block.Packets)) {
+		var ack struct {
+			Received   int64
+			Unresolved *int
+		}
+		if err = json.Unmarshal(receipt, &ack); err != nil || ack.Received < start+int64(len(block.Packets)) || ack.Unresolved == nil || *ack.Unresolved < 0 {
 			return d, errors.New("incomplete receipt")
 		}
+		d.unresolved = *ack.Unresolved
 		d.Transactions += int64(len(block.Packets))
 		start = ack.Received
 		if start >= high {
@@ -242,16 +280,10 @@ func SyncVia(ctx context.Context, left, right string, pair RelayPair) (Result, e
 	if err != nil {
 		return result, err
 	}
-	a, err = inspect(ctx, left)
-	if err != nil {
-		return result, err
-	}
-	b, err = inspect(ctx, right)
-	if err != nil {
-		return result, err
-	}
+	// Each receipt includes all unresolved packets at its target, not just
+	// this origin. An idle direction retains its target's inspected value.
 	result.Links = []delivery{forward, reverse}
-	result.Unresolved = a.Unresolved + b.Unresolved
+	result.Unresolved = forward.unresolved + reverse.unresolved
 	result.OK = result.Unresolved == 0
 	return result, nil
 }

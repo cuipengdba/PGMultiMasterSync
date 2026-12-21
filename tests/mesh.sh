@@ -4,6 +4,7 @@ set -euo pipefail
 umask 077
 [[ -f /.dockerenv && $(id -un) == postgres && $(ls /sys/class/net) == lo ]] || exit 64
 bin=${PGMMS:-/opt/pgmms}
+tests=$(cd "$(dirname "$0")" && pwd)
 root=$(mktemp -d /tmp/mesh.XXXXXX)
 cd "$root"
 export PGUSER=postgres PGHOST="$root" PGPORT=15441 PGSERVICEFILE="$root/services" PGCONNECT_TIMEOUT=3
@@ -52,7 +53,20 @@ echo 'PASS: atomic bootstrap, existing data protected, one-use invitation'
 sql b -c "INSERT INTO items VALUES(3,'from b',5); INSERT INTO tags VALUES(3,42,'B')"
 sql a -c "INSERT INTO items VALUES(4,'from a',4); UPDATE items SET name=repeat('x',10000) WHERE id=1"
 "$bin" sync --db @a --peer @b
-"$bin" sync --db @a --peer @b
+# An idle round only needs the two read-only inventories.
+mkdir idle
+export REAL_PSQL
+REAL_PSQL=$(command -v psql)
+cat >idle/psql <<'WRAP'
+#!/usr/bin/env bash
+echo inventory >>idle/calls
+export PGOPTIONS='-c default_transaction_read_only=on'
+exec "$REAL_PSQL" "$@"
+WRAP
+chmod 700 idle/psql
+PATH="$root/idle:$PATH" "$bin" sync --db @a --peer @b
+[[ $(wc -l <idle/calls) == 2 ]]
+echo 'PASS: idle exchange needs only two read-only inventories'
 check b 'SELECT count(*)=4 AND max(length(name))=10000 FROM items'
 check a "SELECT count(*)=1 AND min(note)='B' FROM tags"
 check a 'SELECT count(*)=3 FROM pgmms.outbox'
@@ -69,8 +83,6 @@ for n in a b; do check "$n" "SELECT name='editA' AND qty=123 FROM items WHERE id
 # Lose the acknowledgement after the receiver commits. Replay the exact
 # same COPY input against the real target, then retry using the regular CLI.
 mkdir fault
-export REAL_PSQL
-REAL_PSQL=$(command -v psql)
 cat >fault/psql <<'WRAP'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -111,7 +123,9 @@ check b 'SELECT count(*)=2 FROM items WHERE id IN (60,61)'
 echo 'PASS: lower event ID committed after a higher one'
 
 "$bin" invite --db @a | "$bin" join --db @c --node C --from @a
+check b 'SELECT count(*)=2 FROM pgmms.members'
 "$bin" run --peers @a,@b,@c --once
+check b 'SELECT count(*)=3 FROM pgmms.members'
 pg_ctl -D c -m fast -w stop >/dev/null
 sql a -c "INSERT INTO items SELECT i,'origin a',1 FROM generate_series(10000,14999) i"
 sql b -c "INSERT INTO items SELECT i,'origin b',2 FROM generate_series(15000,19999) i"
@@ -137,6 +151,17 @@ for n in a b c; do
     [[ $(sql "$n" -c "$sig") == "$(sql a -c "$sig")" ]]
 done
 echo 'PASS: independent three-node stop/restart with 10,000 rows and matching digests'
+# Damage only this disposable copy, while the sender has no new writes.
+origin=$(sql a -c 'SELECT node_id FROM pgmms.node')
+sql c -c "UPDATE pgmms.members SET state='isolated' WHERE member_id='$origin'"
+reject "$bin" sync --db @a --peer @c
+sql c -c "UPDATE pgmms.members SET state='active' WHERE member_id='$origin'"
+sql c -c "UPDATE pgmms.packets SET batch=batch+1000 WHERE origin='$origin' AND batch=1"
+check c "SELECT count(*)=1 FROM pgmms.packets WHERE origin='$origin' AND batch=1001"
+reject "$bin" sync --db @a --peer @c
+sql c -c "UPDATE pgmms.packets SET batch=1 WHERE origin='$origin' AND batch=1001"
+"$bin" sync --db @a --peer @c
+echo 'PASS: gaps in retained packet history fail closed'
 sql a -c "INSERT INTO tags VALUES(4,42,'rollback'); UPDATE items SET qty=88 WHERE id=1"
 sql b -c "UPDATE items SET qty=99 WHERE id=1"
 reject "$bin" sync --db @a --peer @b
@@ -144,6 +169,8 @@ check b "SELECT count(*)=0 FROM tags WHERE sku=4"
 check b 'SELECT qty=99 FROM items WHERE id=1'
 check a 'SELECT qty=88 FROM items WHERE id=1'
 for n in a b; do check "$n" "SELECT count(*)=1 FROM pgmms.packets WHERE state='conflict'"; done
+reject "$bin" sync --db @a --peer @b
+reject "$bin" sync --db @a --peer @c
 reject "$bin" status --db @b
 check a "SELECT NOT EXISTS (SELECT FROM pgmms.replaying)"
 check b "SELECT NOT EXISTS (SELECT FROM pgmms.replaying)"
@@ -151,3 +178,21 @@ echo 'PASS: disjoint merge and transaction-wide conflict quarantine'
 sql c -c 'ALTER TABLE items DROP COLUMN name; ALTER TABLE items ADD COLUMN name text'
 reject "$bin" sync --db @a --peer @c
 echo 'PASS: unmanaged drop/recreate rejected'
+
+# Exercise the long-run harness with a short, explicitly separate CI run.
+install -m 700 "$bin" "$root/pgmms"
+export PATH="$root:$PATH" SOAK_SECONDS=1 SOAK_INTERVAL=5 PGPASSFILE="$root/pass"
+touch "$PGPASSFILE"
+port=15441
+for n in a b c; do
+    createdb -p "$port" pgmms_soak_ci
+    printf '[soak_%s]\nhost=%s\nport=%s\ndbname=pgmms_soak_ci\n' "$n" "$root" "$port" >>"$PGSERVICEFILE"
+    port=$((port+1))
+done
+SOAK_DATABASE=shop reject bash "$tests/soak.sh"
+SOAK_DATABASE=pgmms_soak_other reject bash "$tests/soak.sh"
+SOAK_DATABASE=pgmms_soak_ci bash "$tests/soak.sh" >short.log
+grep -q 'phase=complete exit=0' short.log
+grep -q '"elapsed_ms":' round.json
+SOAK_DATABASE=pgmms_soak_ci reject bash "$tests/soak.sh"
+echo 'PASS: short sampling, database guards and refusal to overwrite evidence'

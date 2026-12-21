@@ -40,5 +40,8 @@ BEGIN
     END LOOP;
     PERFORM pgmms.drain();
 END $$;
-SELECT jsonb_build_object('received',count(*),'unresolved',count(*) FILTER (WHERE state<>'applied'))
-FROM pgmms.packets WHERE origin=(pg_temp.input()->>'node')::uuid;
+-- Decode a large envelope once, independent of the size of the inbox.
+SELECT jsonb_build_object(
+    'received',(SELECT count(*) FROM pgmms.packets WHERE origin=(SELECT (pg_temp.input()->>'node')::uuid)),
+    'unresolved',(SELECT count(*) FROM pgmms.packets WHERE state<>'applied')
+);

@@ -30,10 +30,11 @@ func peers(s string) ([]string, bool) {
 }
 
 type linkReport struct {
-	Left   string     `json:"left"`
-	Right  string     `json:"right"`
-	State  string     `json:"state"`
-	Result *db.Result `json:"result,omitempty"`
+	Left      string     `json:"left"`
+	Right     string     `json:"right"`
+	State     string     `json:"state"`
+	ElapsedMS int64      `json:"elapsed_ms"`
+	Result    *db.Result `json:"result,omitempty"`
 }
 
 // A failed pair cannot stop reconciliation between the other live members.
@@ -47,9 +48,11 @@ func round(ctx context.Context, endpoints []string, sync pairSync) ([]linkReport
 				return report, false
 			}
 			c, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			start := time.Now()
 			result, err := sync(c, left, right)
+			elapsed := time.Since(start).Milliseconds()
 			cancel()
-			item := linkReport{Left: left, Right: right, State: "ok"}
+			item := linkReport{Left: left, Right: right, State: "ok", ElapsedMS: elapsed}
 			if err != nil {
 				item.State = "retry"
 				ok = false
@@ -106,14 +109,18 @@ func supervise(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	for {
 		report, ok := round(ctx, names, syncPair)
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && !*once {
 			return 0
+		}
+		// Keep completed and interrupted pairs for the caller's diagnostics.
+		if report == nil {
+			report = []linkReport{}
 		}
 		if json.NewEncoder(stdout).Encode(report) != nil {
 			return 1
 		}
 		if *once {
-			if ok {
+			if ok && ctx.Err() == nil {
 				return 0
 			}
 			return 1

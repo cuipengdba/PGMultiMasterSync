@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"testing"
 
 	"github.com/cuipengdba/PGMultiMasterSync/internal/db"
@@ -36,5 +38,12 @@ func TestCancelledRound(t *testing.T) {
 	result, ok := round(ctx, []string{"a", "b"}, nil)
 	if ok || len(result) != 0 {
 		t.Fatal(result)
+	}
+	var output bytes.Buffer
+	if rc := supervise(ctx, []string{"--peers", "@a,@b", "--once"}, &output, io.Discard); rc != 1 || output.String() != "[]\n" {
+		t.Fatalf("cancelled run returned %d with %q", rc, output.String())
+	}
+	if rc := supervise(ctx, []string{"--peers", "@a,@b"}, io.Discard, io.Discard); rc != 0 {
+		t.Fatalf("daemon shutdown returned %d", rc)
 	}
 }
