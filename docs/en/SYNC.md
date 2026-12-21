@@ -21,10 +21,18 @@ Use [libpq services](../../configs/pg_service.conf.example) with verified TLS an
 
 ## Retry and verification
 
-Development builds report `elapsed_ms` per pair. An interrupted `run --once` returns a failure and attempts to print the pairs it reached. Preserve its output, confirm the process stopped and retry with the same services. Compare per-origin batches and row values ordered by primary key. In the [three-guest trial](../acceptance/three-guests.md), the v0.2.0 run timed out on round six. All nodes had 17 rows and zero pending packets, but different rows were missing. A normal retry delivered three missing copies and the next sent none. All nodes then had 18 matching rows. This run failed the 72-hour gate.
+For managed transport, invite C from A using the same pipeline as for B and change the target service and node label. Run one pass of direct sync to introduce peers. Then start the [managed controller](README.md#transport-tests) as the only polling process.
+
+```bash
+pgmms invite --db @a | pgmms join --db @c --node C --from @a
+pgmms run --peers @a,@b,@c --once
+bash deploy/pgactive/managed.sh run /var/lib/pgmms/relay
+```
+
+Version 0.3.0 reports `elapsed_ms` per pair. An interrupted `run --once` returns a failure and attempts to print the pairs it reached. Preserve its output, confirm the process stopped and retry with the same services. Compare per-origin batches and row values ordered by primary key. In the [three-guest trial](../acceptance/three-guests.md), the v0.2.0 run timed out on round six. All nodes had 17 rows and zero pending packets, but different rows were missing. A normal retry delivered three missing copies and the next sent none. All nodes then had 18 matching rows. This run failed the 72-hour gate.
 
 An idle exchange reads each node once. It skips application locks and empty writes when both histories are current and membership needs no update. Gaps inside retained sequences, a receiver ahead of the source or inactive peers cause failure. Keep the history for diagnosis if retries fail. Do not edit positions. Inventory scans grow with retained history and cannot verify row contents.
 
 ## Preview limits
 
-This preview uses direct psql transport, requires all database credentials on a trusted controller, loads the initial snapshot in memory and retains all history. Use small UTF8 test databases. No defaults, identity, user triggers, RLS, additional unique indexes, foreign keys, partitions, check constraints or unmanaged DDL. Roles, grants and secondary indexes are not cloned. Disjoint updates can merge. Conflicting transactions remain in pgmms.packets and cause a nonzero status. The local status does not certify remote consistency. No automated conflict decisions or production guarantees.
+This preview supports direct transfer and optional pgactive relays. It requires all database credentials on one trusted controller, loads the initial snapshot in memory and retains all history. Use small UTF8 test databases. No defaults, identity, user triggers, RLS, additional unique indexes, foreign keys, partitions, check constraints or unmanaged DDL. Roles, grants and secondary indexes are not cloned. Disjoint updates can merge. Conflicting transactions remain in pgmms.packets and cause a nonzero status. The local status does not certify remote consistency. No automated conflict decisions or production guarantees.

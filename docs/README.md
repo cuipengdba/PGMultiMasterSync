@@ -6,6 +6,7 @@
 |---|---|
 | 双向同步、冲突与追赶 | [同步实验](SYNC.md) · [直传协议](protocol.md) |
 | 核对独立 pgactive 通道和 WAL 失效实验 | [传输实验与复现](../deploy/pgactive/README.md) |
+| 三个业务节点中有一台停机 | [三台虚拟机的追赶记录与复现](acceptance/managed-t01.md) |
 | 用独立数据库验证写入与回滚 | [十分钟示例](QUICKSTART.md) |
 | 理解命令、返回码与字段范围 | [使用说明](USAGE.md) |
 | 下载、验包、配置权限与排障 | [安装和运维](DEPLOY.md) |

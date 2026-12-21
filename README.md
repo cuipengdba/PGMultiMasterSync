@@ -2,7 +2,7 @@
 
 **语言 / Language**　[简体中文](README.md) | [English](README.en.md)
 
-[![Version](https://img.shields.io/badge/version-v0.2.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v0.3.0-blue)](CHANGELOG.md)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.7+-336791)](docs/DEPLOY.md)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8)](go.mod)
 [![CI](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml/badge.svg)](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml)
@@ -11,24 +11,22 @@
 
 [下载](https://github.com/cuipengdba/PGMultiMasterSync/releases) · [快速开始](docs/SYNC.md) · [文档索引](docs/README.md) · [版本路线图](ROADMAP.md)
 
-## [v0.2.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.2.0) · 双向同步预览
+## [v0.3.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.3.0) · 三节点同步预览
 
-两个 PostgreSQL 18 数据库可以分别写入，再按事务交换修改。中途断开，下轮会从已收到的事务继续。两端更新同一字段且值不同时，保留原始事务，避免静默覆盖。**当前只用于隔离测试，暂不支持生产部署。**
+三个 PostgreSQL 18 业务库可以独立写入。配置好服务和一次性邀请后，一台 Linux 控制机负责启动三个 pgactive 传输实例。一个业务库停机时，另外两个仍可直传。原库重启后，控制器自动补齐缺少的事务。**仅用于隔离实验。连续 72 小时验收尚未通过。**
 
-[建立第二个可写节点](docs/SYNC.md) · [冲突示例](docs/SYNC.md#同一行同时修改) · [当前协议](docs/protocol.md) · [验收结果](docs/acceptance/v0.2.0.md) · [历史版本](CHANGELOG.md)
+[建立三个可写节点](docs/SYNC.md#三个独立-postgresql-服务) · [托管传输](deploy/pgactive/README.md) · [冲突示例](docs/SYNC.md#同一行同时修改) · [停库追赶实测](docs/acceptance/managed-t01.md) · [历史版本](CHANGELOG.md)
 
 ```mermaid
 flowchart LR
-  subgraph A["站点 A"]
-    A1[业务表] --> A2[本地事务日志]
-    A3[收件箱] --> A1
+  subgraph controller["Linux 控制机 · 三个独立传输实例"]
+    TA[TA] <--> TB[TB]
+    TB <--> TC[TC]
+    TC <--> TA
   end
-  A2 -->|校验与去重| B3
-  B2 -->|校验与去重| A3
-  subgraph B["站点 B"]
-    B1[业务表] --> B2[本地事务日志]
-    B3[收件箱] --> B1
-  end
+  A[业务库 A] <--> TA
+  B[业务库 B] <--> TB
+  C[业务库 C] <--> TC
 ```
 
 | 遇到的情况 | 当前行为 |
@@ -36,11 +34,8 @@ flowchart LR
 | 新节点加入 | 用一次性邀请把受管表和一致性快照复制到空库 |
 | 网络中断 | `run` 定期重试，已收到的事务不重复应用 |
 | 同一行被并发修改 | 支持部分不同字段的合并。存在冲突时隔离整笔事务 |
-| WAL 清理、自动离群、结构不兼容 | 当前直传使用业务库日志。独立传输通道修复、成员恢复与结构转换见[路线图](ROADMAP.md) |
-
-## 正在开发 · v0.3
-
-[独立 pgactive 传输实验](deploy/pgactive/README.md)增加了三实例托管模式。确认 WAL 被清理后，控制端通过业务日志追赶、隔离旧传输组并验证新组的六个方向。三个传输实例目前共用一台 Linux 控制机。下方下载示例以 v0.2.0 为准。
+| 传输槽因 WAL 清理而失效 | 在身份和事务历史可核对时，托管模式可直传、重建传输组并验证切回 |
+| 成员异常、结构不兼容 | 未知成员或结构不一致时停止相关同步。自动回归和结构转换见[路线图](ROADMAP.md) |
 
 ## 快速开始
 
@@ -60,6 +55,12 @@ pgmms init --db shop --node A --table public.items
 pgmms invite --db shop | pgmms join --db shop_b --node B --from shop
 pgmms sync --db shop --peer shop_b
 pgmms status --db shop
+```
+
+要试用三节点模式，请在业务库之外安装 pgactive 2.1.10。包中包含托管脚本和可选源码补丁，扩展本身需单独安装。按[三节点指南](docs/SYNC.md#三个独立-postgresql-服务)完成邀请后，用以下命令启动唯一的控制进程。
+
+```bash
+bash deploy/pgactive/managed.sh run /var/lib/pgmms/relay
 ```
 
 ## 按任务查文档

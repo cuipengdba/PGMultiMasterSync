@@ -4,7 +4,23 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
+
+func TestPollDelay(t *testing.T) {
+	for _, tc := range []struct {
+		poll, left, want int
+	}{
+		{0, 10000, 100}, {1, 9900, 200}, {2, 9700, 400},
+		{3, 9300, 800}, {4, 8500, 1000}, {12, 500, 500},
+		{70, 2000, 1000}, {0, 12, 12}, {1, 0, 0}, {5, -1, 0},
+	} {
+		got := pollDelay(tc.poll, time.Duration(tc.left)*time.Millisecond)
+		if got != time.Duration(tc.want)*time.Millisecond {
+			t.Fatalf("poll %d with %dms left: got %s, want %dms", tc.poll, tc.left, got, tc.want)
+		}
+	}
+}
 
 func TestPublishedSubset(t *testing.T) {
 	packet := func(batch int64, digest string) (p receivedPacket) {

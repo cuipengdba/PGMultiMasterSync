@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-[![Version](https://img.shields.io/badge/version-v0.2.0-blue)](CHANGELOG.en.md)
+[![Version](https://img.shields.io/badge/version-v0.3.0-blue)](CHANGELOG.en.md)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.7+-336791)](docs/en/README.md)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8)](go.mod)
 [![CI](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml/badge.svg)](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml)
@@ -11,15 +11,21 @@
 
 [Downloads](https://github.com/cuipengdba/PGMultiMasterSync/releases) · [Documentation](docs/en/README.md) · [Roadmap](ROADMAP.en.md)
 
-## [v0.2.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.2.0) · Bidirectional replication preview
+## [v0.3.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.3.0) · Three-writer preview
 
-Bootstrap an empty peer from a consistent snapshot. Write on either side, exchange transactions and retry interrupted transfers. Both databases retain conflicting changes for investigation. Direct transport only. Use isolated test databases.
+Write independently to three PostgreSQL databases. One Linux controller manages three local pgactive relay instances. If a business database goes offline, the other two can exchange changes directly. Once the original database returns, the controller replays missing transactions. Use isolated test databases. The 72-hour test is still outstanding.
 
-[Set up two writers](docs/en/SYNC.md) · [Local capture](docs/en/README.md) · [Release history](CHANGELOG.en.md)
+[Set up writers](docs/en/SYNC.md) · [Configure transport](docs/en/README.md#transport-tests) · [Recovery results](docs/en/README.md#three-writer-recovery) · [Release history](CHANGELOG.en.md)
 
-## In development · v0.3
+## Managed transport
 
-The development branch includes [managed pgactive relays](docs/en/README.md#transport-tests). A single Linux controller hosts three separate relay clusters. The recovery test covers real WAL removal, direct catch-up, replacement of all three relays and six verified directions after cutover. The downloadable v0.2.0 preview uses direct transport only.
+Install pgactive 2.1.10 separately on the controller. The archive includes the controller script and an optional source patch. With all three writers enrolled and libpq services configured, run a single controller.
+
+```bash
+bash deploy/pgactive/managed.sh run /var/lib/pgmms/relay
+```
+
+The controller can rebuild relay clusters after confirmed WAL removal if the members and business histories agree. Unknown memberships or incompatible schemas need investigation.
 
 ## Quick start
 

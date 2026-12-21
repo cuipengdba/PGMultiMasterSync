@@ -1,10 +1,10 @@
 # 独立 pgactive 传输实验
 
-**开发分支功能，尚未发布。** Linux 上先按[双向同步指南](../../docs/SYNC.md)建立三个业务节点。业务库不得安装 pgactive。托管模式和自行部署模式二选一。每个业务组只运行一个控制进程。
+**v0.3.0 隔离测试预览。** Linux 上先按[同步指南](../../docs/SYNC.md#三个独立-postgresql-服务)建立三个业务节点。业务库不得安装 pgactive。托管模式和自行部署模式二选一。每个业务组只运行一个控制进程。
 
 ## 托管模式
 
-一台 Linux 控制机为 A、B、C 各创建一个独立 PG18 数据目录。三个传输实例只通过本机 Unix 套接字连接，使用专用系统账号和 peer 认证。控制机需要 PostgreSQL 18.7、pgactive 2.1.10、Bash、flock、GNU coreutils 和当前源码构建的 `pgmms`。将同一套 PostgreSQL 命令放在 PATH 前端。不要用 root 运行或配置指向业务数据目录的路径。
+一台 Linux 控制机为 A、B、C 各创建一个独立 PG18 数据目录。三个传输实例只通过本机 Unix 套接字连接，使用专用系统账号和 peer 认证。控制机需要 PostgreSQL 18.7、pgactive 2.1.10、Bash、flock、GNU coreutils 和 v0.3.0 的 `pgmms`。发布包包含托管脚本，扩展需要单独安装。将同一套 PostgreSQL 命令放在 PATH 前端。不要用 root 运行或配置指向业务数据目录的路径。
 
 配置[三个 libpq 服务](../../configs/pg_service.conf.example)和权限为 0600 的密码文件。保留服务别名 `pgmms_ta`、`pgmms_tb`、`pgmms_tc` 给控制器。默认业务服务为 `@a,@b,@c`。自定义时设置 `PGMMS_PEERS`，创建邀请的节点排第一。不要设置 `PGSERVICE` 或 `PGHOSTADDR`。先停止旧的同步轮询进程，确保控制机的本地文件系统有足够空间保存新旧两组日志。
 
@@ -37,12 +37,14 @@ pgmms run --peers @a,@b,@c --via @ta,@tb,@tc --once
 |---|---|
 | `pgactive` | 从接收方传输库读到预期事务包，已核对摘要 |
 | `direct-slot-lost` | 发布侧检测到本库 pgactive 槽失效，保守地对该来源使用业务日志直传 |
-| `direct-lag` | 等待期间未收齐传输包，使用业务日志直传 |
+| `direct-lag` | 已确认发布，但等待结束后仍未收齐传输包，使用业务日志直传 |
 | `direct-read-timeout` | 发布已确认，读取超出传输时限，改走同一业务收件箱直传。上层任务取消时停止投递 |
 | `direct` | 未配置传输库 |
 | `retry` | 某对数据库访问失败或校验不通过，本轮该对未完成 |
 
 传输库读取通过 PG18 的 `psql` 绑定参数在只读事务内完成。未确认发布时，不把超时视作已投递。`reason` 为 `relay-publish-timeout` 时请保留原始事务并让下一轮按原批次重试。`relay-publish`、`relay-read` 表示发布或读取未通过校验。`relay-mismatch` 表示部分或全部返回批次与发送端不符，停止该方向投递并排查映射和历史。任意一页直传都会保留直传标记，不能据此将待建通道切为健康状态。
+
+每页的发布和读取共用 12 秒。读取未收齐时依次等待 100、200、400、800 毫秒，此后每次最长等待 1 秒。第 10 秒附近安排最后一次读取，最多预留 2 秒给该次查询。方向报告的 `relay_polls` 是所有页的读取尝试总数，未读取时省略。参见[延迟与停库实测](../../docs/acceptance/managed-t01.md)。
 
 ## 在隔离容器复现
 

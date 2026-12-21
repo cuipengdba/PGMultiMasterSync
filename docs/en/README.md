@@ -16,7 +16,7 @@ Only grant DML permissions to writers. Protect the event log as you protect busi
 
 ## Transport tests
 
-Use this development build in a disposable Linux environment. Keep pgactive out of the three business databases. The [managed controller](../../deploy/pgactive/managed.sh) creates three private PostgreSQL 18.7 clusters on one machine. It needs pgactive 2.1.10, Bash, GNU coreutils, flock and the PG18 binaries on PATH. Use a dedicated unprivileged Linux account. Configure the [service file](../../configs/pg_service.conf.example) and a 0600 password file. Stop the previous polling process first.
+Use this preview in a disposable Linux environment. Keep pgactive out of the three business databases. The [managed controller](../../deploy/pgactive/managed.sh) creates three private PostgreSQL 18.7 clusters on one machine. It needs pgactive 2.1.10, Bash, GNU coreutils, flock and the PG18 binaries on PATH. Use a dedicated unprivileged Linux account. Configure the [service file](../../configs/pg_service.conf.example) and a 0600 password file. Stop the previous polling process first.
 
 ```bash
 export PGSERVICEFILE=/etc/pgmms/pg_service.conf
@@ -30,6 +30,12 @@ Use a writable parent and a new private path. Reserve `pgmms_ta`, `pgmms_tb` and
 [The original relay test](../../tests/relay.sh) covers 10,000 inserts while C is offline. The [managed test](../../tests/managed.sh) also checks real WAL removal, an interrupted rebuild, writes during recovery and switching back to six pgactive paths. Run `make managed-test PGACTIVE_BUNDLE=/path/to/pgactive-test.tgz` with a verified extension archive. See the [acceptance record](../acceptance/managed.md). This preview shares one controller, account and storage failure domain. Retired groups stay on disk. A damaged data directory, ambiguous removal or missing business history requires investigation. There is no distributed credential revocation or automatic takeover.
 
 The three-VM trial recovered the business data and reached generation 2. A later batch fell back to direct delivery during replication timeouts. The next set of writes used all six pgactive paths without intervention. The intermittent worker failure is still under investigation. The release gate remains open.
+
+## Three-writer recovery
+
+In the [three-VM trial](../acceptance/managed-t01.md), the controller delivered six initial transactions across the six directions. Each writer originated one transaction and sent it to two peers. While C was stopped, A and B each inserted 5,000 rows, updated one and deleted another. A and B exchanged the two batches directly. C restarted from its own directory, received both batches through pgactive and reached 10,001 rows within 15 seconds of startup. All three nodes agreed on the expected values, transaction history, schema and 10,003 versions including two tombstones. The VM test used a development build and the optional pgactive patch.
+
+The previous soak stopped at round three because one delivery fell back to direct transport. All rows arrived. The continuous 72-hour test remains open. This preview backs off between incomplete reads for up to ten seconds within the existing twelve-second publish and read budget. Each direction reports `relay_polls` when it polls. Sustained lag can still trigger `direct-lag`.
 
 ## Disconnect regression
 

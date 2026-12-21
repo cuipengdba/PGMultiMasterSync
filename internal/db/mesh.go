@@ -179,6 +179,7 @@ type delivery struct {
 	Source       string `json:"source"`
 	Target       string `json:"target"`
 	Transactions int64  `json:"transactions"`
+	RelayPolls   int    `json:"relay_polls,omitempty"`
 }
 type Result struct {
 	OK         bool       `json:"ok"`
@@ -245,7 +246,7 @@ func deliver(ctx context.Context, from, to string, source, target hello, pair Re
 		}
 		if len(block.Packets) > 0 {
 			var path string
-			data, path, err = route(ctx, pair, data)
+			data, path, err = d.route(ctx, pair, data)
 			if err != nil {
 				return d, err
 			}

@@ -2,6 +2,12 @@
 
 [English](CHANGELOG.en.md) · [发布包](https://github.com/cuipengdba/PGMultiMasterSync/releases)
 
+## v0.3.0 · 三节点同步预览
+
+- 新增[三套独立传输库的托管脚本](deploy/pgactive/README.md)。一台控制机维护六向复制，pgactive 2.1.10 需另行安装。
+- 传输使用固定结构的事务包。发布未确认时保留原批次重试，短暂延迟时退避等待。已确认 WAL 清理后可在业务历史完整时直传并重建传输组。
+- [三台虚拟机实测](docs/acceptance/managed-t01.md)覆盖 C 停机、万行写入、更新、删除和原库重启追赶。仅供隔离实验。持续 72 小时、成员自动回归和结构迁移尚未通过完整验收。
+
 ## v0.2.0 · 双向同步预览
 
 - 提供一次性邀请、空库快照、表列 UUID 和双向同步。`run` 支持逐对重试。

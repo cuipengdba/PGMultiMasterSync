@@ -65,7 +65,18 @@ func readTimeout(ctx context.Context, data json.RawMessage) (json.RawMessage, st
 	return data, "direct-read-timeout", nil
 }
 
-func route(ctx context.Context, pair RelayPair, data json.RawMessage) (json.RawMessage, string, error) {
+// Give asynchronous apply time to catch up without opening a connection
+// every 150ms for the whole window. Always read again after a successful
+// wait, including the final shortened wait at the edge of the window.
+func pollDelay(poll int, remaining time.Duration) time.Duration {
+	if remaining <= 0 {
+		return 0
+	}
+	delay := 100 * time.Millisecond << min(poll, 4)
+	return min(delay, time.Second, remaining)
+}
+
+func (d *delivery) route(ctx context.Context, pair RelayPair, data json.RawMessage) (json.RawMessage, string, error) {
 	if pair.Sender == "" && pair.Receiver == "" {
 		return data, "direct", nil
 	}
@@ -76,6 +87,9 @@ func route(ctx context.Context, pair RelayPair, data json.RawMessage) (json.RawM
 	if json.Unmarshal(data, &header) != nil || len(header.Packets) == 0 {
 		return nil, "", errors.New("empty transport batch")
 	}
+	// The publication shares the same budget. Reserve the last two
+	// seconds for the final read. The caller's shorter deadline still wins.
+	pollUntil := time.Now().Add(10 * time.Second)
 	relayCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	reply, err := exchange(relayCtx, pair.Sender, "publish", data, nil)
@@ -93,7 +107,8 @@ func route(ctx context.Context, pair RelayPair, data json.RawMessage) (json.RawM
 		return data, "direct-slot-lost", nil
 	}
 	req, _ := json.Marshal(map[string]any{"group": header.Group, "origin": header.Node, "first": header.Packets[0].Body.Batch, "last": header.Packets[len(header.Packets)-1].Body.Batch})
-	for attempt := 0; attempt < 12; attempt++ {
+	for attempt := 0; ; attempt++ {
+		d.RelayPolls++
 		got, err := exchange(relayCtx, pair.Receiver, "pull", req, nil)
 		if ctx.Err() != nil {
 			return nil, "", ctx.Err()
@@ -122,11 +137,17 @@ func route(ctx context.Context, pair RelayPair, data json.RawMessage) (json.RawM
 			forwarded, err := json.Marshal(src)
 			return forwarded, "pgactive", err
 		}
+		delay := pollDelay(attempt, time.Until(pollUntil))
+		if delay == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, "", err
+			}
+			return data, "direct-lag", nil
+		}
 		select {
 		case <-relayCtx.Done():
 			return readTimeout(ctx, data)
-		case <-time.After(150 * time.Millisecond):
+		case <-time.After(delay):
 		}
 	}
-	return data, "direct-lag", nil
 }

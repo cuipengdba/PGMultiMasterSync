@@ -179,6 +179,60 @@ report=$(pump)
 [[ $(grep -o '"path":"pgactive"' <<<"$report" | wc -l) == 1 ]]
 [[ $(sql c "SELECT note='delayed' FROM items WHERE id=42") == t ]]
 echo 'PASS: ambiguous publish retried, read-only polling, confirmed read timeout fallback and no duplicate'
+# A SHARE lock on the receiving relay blocks apply, but not ordinary
+# reads. Release it only after confirming the writer is actually queued.
+lag_test(){
+    local tag=$1 want=$2 waiting='' holder polls
+    local prev
+    prev=$(sql b 'SELECT count(*) FROM pgmms.packets')
+    mkfifo "$tag.in"
+    psql -XqAtw -v ON_ERROR_STOP=1 -d service=tb <"$tag.in" >"$tag.ready" &
+    holder=$!
+    exec 8>"$tag.in"
+    printf '%s\n' 'BEGIN; LOCK pgmms_relay.packets IN SHARE MODE;' '\echo locked' >&8
+    for _ in {1..100}; do
+        if grep -q locked "$tag.ready"; then break; fi
+        kill -0 "$holder"
+        sleep .05
+    done
+    grep -q locked "$tag.ready"
+    sql a "UPDATE items SET note='$tag' WHERE id=42"
+    "$bin" run --once --peers @a,@b --via @ta,@tb >"$tag.json" 8>&- &
+    worker=$!
+    for _ in {1..100}; do
+        waiting=$(sql tb "SELECT EXISTS(SELECT FROM pg_locks WHERE relation='pgmms_relay.packets'::regclass AND NOT granted)")
+        [[ $waiting == t ]] && break
+        kill -0 "$worker"
+        sleep .05
+    done
+    [[ $waiting == t ]]
+    if [[ $want == pgactive ]]; then
+        sleep 3
+        kill -0 "$worker"
+        [[ $(sql b 'SELECT count(*) FROM pgmms.packets') == "$prev" ]]
+    else
+        wait "$worker"
+        worker=''
+        [[ $(sql b "SELECT note='$tag' FROM items WHERE id=42") == t ]]
+    fi
+    printf '%s\n' 'COMMIT;' >&8
+    exec 8>&-
+    wait "$holder"
+    if [[ -n $worker ]]; then wait "$worker"; worker=''; fi
+    cat "$tag.json"
+    grep -q "\"path\":\"$want\"" "$tag.json"
+    polls=$(grep -o '"relay_polls":[0-9]*' "$tag.json" | cut -d: -f2)
+    (( polls>1 && polls<=14 ))
+    [[ $(sql b "SELECT note='$tag' FROM items WHERE id=42") == t ]]
+    [[ $(sql b 'SELECT count(*) FROM pgmms.packets') == "$((prev+1))" ]]
+    report=$(pump)
+    [[ $(grep -o '"path":"pgactive"' <<<"$report" | wc -l) == 1 ]]
+    [[ $(sql b 'SELECT count(*) FROM pgmms.packets') == "$((prev+1))" ]]
+    [[ $(sql c "SELECT note='$tag' FROM items WHERE id=42") == t ]]
+}
+lag_test shortlag pgactive
+lag_test longlag direct-lag
+echo 'PASS: short apply lag stayed on pgactive, sustained lag used direct delivery exactly once'
 # Only this disposable transport cluster has a small slot retention budget.
 # Leave C's business cluster writable, stop its transport, force WAL removal
 # and require a real invalidated slot before exercising the direct path.

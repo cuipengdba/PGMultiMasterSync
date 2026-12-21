@@ -2,6 +2,12 @@
 
 [中文](CHANGELOG.md)
 
+## v0.3.0 · Three-writer preview
+
+- One Linux controller manages three dedicated relay instances and six directions. Install pgactive 2.1.10 separately.
+- Retry unconfirmed publications, back off during short apply delays and use retained business records for recovery after confirmed WAL removal.
+- [Three-VM recovery](docs/en/README.md#three-writer-recovery) covered 10,000 inserts, two updates and two deletes during a business outage. Isolated labs only. The 72-hour test, membership recovery and schema migrations remain open.
+
 ## v0.2.0 · Bidirectional preview
 
 - Added one-use invitations, empty-database bootstrap, stable identifiers and direct synchronization.
