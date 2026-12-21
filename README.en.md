@@ -17,6 +17,10 @@ Bootstrap an empty peer from a consistent snapshot. Write on either side, exchan
 
 [Set up two writers](docs/en/SYNC.md) · [Local capture](docs/en/README.md) · [Release history](CHANGELOG.en.md)
 
+## In development · v0.3
+
+The optional [pgactive relay](deploy/pgactive/README.md) uses separate transport instances. Six directions and a real WAL removal event were tested in a disposable container. Automatic relay rebuild is still pending. The downloadable v0.2.0 preview uses direct transport only.
+
 ## Quick start
 
 Install PostgreSQL 18.7 or a later 18.x version, psql, Go 1.25+ and Make. Use a test role with permission to create a database.

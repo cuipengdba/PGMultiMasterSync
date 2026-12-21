@@ -70,6 +70,7 @@ func supervise(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	f := flag.NewFlagSet("run", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	list := f.String("peers", "", "comma-separated libpq services or local databases")
+	via := f.String("via", "", "corresponding pgactive transport services")
 	interval := f.Duration("interval", 10*time.Second, "delay between rounds")
 	once := f.Bool("once", false, "stop after one round")
 	err := f.Parse(args)
@@ -82,8 +83,29 @@ func supervise(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, "run 需要 --peers @a,@b[,@c]，轮询间隔至少 1s")
 		return 2
 	}
+	syncPair := db.Sync
+	if *via != "" {
+		relays, ok := peers(*via)
+		if !ok || len(relays) != len(names) {
+			fmt.Fprintln(stderr, "--via 应为每个业务库指定一个独立传输库")
+			return 2
+		}
+		connections := map[string]string{}
+		for i, n := range names {
+			for _, r := range relays {
+				if n == r {
+					fmt.Fprintln(stderr, "业务库与传输库不能重用")
+					return 2
+				}
+			}
+			connections[n] = relays[i]
+		}
+		syncPair = func(ctx context.Context, a, b string) (db.Result, error) {
+			return db.SyncVia(ctx, a, b, db.RelayPair{Sender: connections[a], Receiver: connections[b]})
+		}
+	}
 	for {
-		report, ok := round(ctx, names, db.Sync)
+		report, ok := round(ctx, names, syncPair)
 		if ctx.Err() != nil {
 			return 0
 		}

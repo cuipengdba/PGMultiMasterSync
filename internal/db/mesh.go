@@ -142,6 +142,7 @@ type hello struct {
 	Unresolved            int
 }
 type delivery struct {
+	Path         string `json:"path,omitempty"`
 	Source       string `json:"source"`
 	Target       string `json:"target"`
 	Transactions int64  `json:"transactions"`
@@ -164,7 +165,7 @@ func inspect(ctx context.Context, database string) (hello, error) {
 	return h, nil
 }
 
-func deliver(ctx context.Context, from, to string, source, target hello) (delivery, error) {
+func deliver(ctx context.Context, from, to string, source, target hello, pair RelayPair) (delivery, error) {
 	d := delivery{Source: source.Node, Target: target.Node}
 	if source.Node == target.Node || source.Group != target.Group || source.Manifest != target.Manifest {
 		return d, errors.New("peer identity, group or schema mismatch")
@@ -197,6 +198,12 @@ func deliver(ctx context.Context, from, to string, source, target hello) (delive
 				return d, nil
 			}
 		}
+		if len(block.Packets) > 0 {
+			data, d.Path, err = route(ctx, pair, data)
+			if err != nil {
+				return d, err
+			}
+		}
 		receipt, err := exchange(ctx, to, "receive", data, nil)
 		if err != nil {
 			return d, err
@@ -214,6 +221,10 @@ func deliver(ctx context.Context, from, to string, source, target hello) (delive
 }
 
 func Sync(ctx context.Context, left, right string) (Result, error) {
+	return SyncVia(ctx, left, right, RelayPair{})
+}
+
+func SyncVia(ctx context.Context, left, right string, pair RelayPair) (Result, error) {
 	var result Result
 	a, err := inspect(ctx, left)
 	if err != nil {
@@ -223,11 +234,11 @@ func Sync(ctx context.Context, left, right string) (Result, error) {
 	if err != nil {
 		return result, err
 	}
-	forward, err := deliver(ctx, left, right, a, b)
+	forward, err := deliver(ctx, left, right, a, b, pair)
 	if err != nil {
 		return result, err
 	}
-	reverse, err := deliver(ctx, right, left, b, a)
+	reverse, err := deliver(ctx, right, left, b, a, RelayPair{pair.Receiver, pair.Sender})
 	if err != nil {
 		return result, err
 	}
