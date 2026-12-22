@@ -31,6 +31,8 @@ In the [three-VM network test](../acceptance/network.md), A and B synchronized d
 
 Run `make reconnect-test` to reproduce a separate [concurrent reconnect test](../acceptance/reconnect.md) inside an isolated container. Sixteen one-shot clients raced to sync the same three databases after a restart. The next 16 clients reported zero new transactions in all 96 directions. This deliberately exercises duplicate requests. Keep a single polling process in normal use.
 
+A repeat exposed an intermittent failure. A deterministic regression test now delivers transactions between the two inventory reads. If the receiver appears to be ahead, the worker rechecks the sender at most once per side. The sender must confirm the position with continuous history, matching identity and schema, and no regression of other receipts. The worker refuses an unconfirmed position.
+
 For managed transport, invite C from A using the same pipeline as for B and change the target service and node label. Run one pass of direct sync to introduce peers. Then start the [managed controller](README.md#transport-tests) as the only polling process.
 
 ```bash

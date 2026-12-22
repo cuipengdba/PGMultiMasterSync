@@ -78,7 +78,26 @@ check a 'SELECT qty=9 FROM items WHERE id=2'
 echo 'PASS: bidirectional delivery, updates, deletes, composite keys, no echo'
 sql a -c "UPDATE items SET name='editA' WHERE id=1"
 sql b -c "UPDATE items SET qty=123 WHERE id=1"
-"$bin" sync --db @a --peer @b
+# Another worker can seal and deliver after A's snapshot but before B's.
+# Keep A's real older reply, then let a second sync finish before returning it.
+mkdir racing
+cat >racing/psql <<'WRAP'
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=${PATH#*:}
+if [[ ! -e racing/first ]]; then
+    "$REAL_PSQL" "$@" >racing/first
+    "$RACE_BIN" sync --db @a --peer @b >racing/delivered
+    cat racing/first
+    exit 0
+fi
+exec "$REAL_PSQL" "$@"
+WRAP
+chmod 700 racing/psql
+RACE_BIN="$bin" PATH="$root/racing:$PATH" "$bin" sync --db @a --peer @b >racing/result
+grep -q '"transactions":1' racing/delivered
+[[ $(grep -o '"transactions":0' racing/result |wc -l) == 2 ]]
+echo 'PASS: concurrent seal and delivery between inventories verified without duplicate replay'
 for n in a b; do check "$n" "SELECT name='editA' AND qty=123 FROM items WHERE id=1"; done
 # Lose the acknowledgement after the receiver commits. Replay the exact
 # same COPY input against the real target, then retry using the regular CLI.

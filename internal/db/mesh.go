@@ -339,6 +339,37 @@ func deliver(ctx context.Context, from, to string, source, target hello, pair Re
 	}
 }
 
+// A different worker can seal and deliver between two inventories. Only a
+// fresh read of the same sender can confirm the receiver's newer position.
+// Do not repair history, adopt a new identity, or trust the receiver alone.
+func refreshIfBehind(ctx context.Context, database string, source, target hello) (hello, error) {
+	required := target.Received[source.Node]
+	if required <= source.Through {
+		return source, nil
+	}
+	fresh, err := inspect(ctx, database, nil, "hello", "")
+	if err != nil {
+		return hello{}, err
+	}
+	if !source.acceptsRefresh(fresh, required) {
+		return hello{}, errors.New("receiver ahead of sender history")
+	}
+	return fresh, nil
+}
+
+func (h hello) acceptsRefresh(fresh hello, required int64) bool {
+	if fresh.Node != h.Node || fresh.Group != h.Group || fresh.Coordinator != h.Coordinator ||
+		fresh.Manifest != h.Manifest || fresh.Revision != h.Revision || fresh.Through < required || !fresh.Contiguous {
+		return false
+	}
+	for origin, position := range h.Received {
+		if fresh.Received[origin] < position {
+			return false
+		}
+	}
+	return true
+}
+
 func Sync(ctx context.Context, left, right string) (Result, error) {
 	return SyncVia(ctx, left, right, RelayPair{})
 }
@@ -374,6 +405,16 @@ func SyncVia(ctx context.Context, left, right string, pair RelayPair) (Result, e
 		if err != nil {
 			return result, err
 		}
+	}
+	// At most one extra inventory per side. deliver still rejects a gap
+	// if concurrent traffic advances either receiver again.
+	a, err = refreshIfBehind(ctx, left, a, b)
+	if err != nil {
+		return result, err
+	}
+	b, err = refreshIfBehind(ctx, right, b, a)
+	if err != nil {
+		return result, err
 	}
 	forward, err := deliver(ctx, left, right, a, b, pair, store)
 	if err != nil {
