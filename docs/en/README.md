@@ -1,6 +1,6 @@
 # Installation and local capture
 
-[Home](../../README.en.md) · [中文](../README.md) · [Bidirectional sync](SYNC.md) · [Archive and recovery](ARCHIVE.md)
+[Home](../../README.en.md) · [中文](../README.md) · [Bidirectional sync](SYNC.md) · [Archive and recovery](ARCHIVE.md) · [Baseline comparisons](BASELINE.md)
 
 Download a Linux amd64 preview from [Releases](https://github.com/cuipengdba/PGMultiMasterSync/releases) and verify the archive against SHA256SUMS with `sha256sum -c SHA256SUMS`. Extract it and put the directory containing `pgmms` on PATH. Set PGHOST, PGPORT, PGUSER and PGPASSFILE or use local socket authentication.
 

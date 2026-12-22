@@ -30,6 +30,7 @@ const help = `PGMultiMasterSync | 多主同步预览版
   pgmms migrate --db @a [--stage] 001-items.sql
   pgmms migrate --db @a --withdraw 001-items.sql
   pgmms archive --db @a [--dir /private/archive]
+  pgmms baseline --peers @a,@b,@c [--dir /private/baselines] [--check SHA256]
   pgmms run --peers @a,@b,@c [--via @ta,@tb,@tc] [--once] [--interval 10s]
   pgmms conflicts --db @a [--export CASE_ID_OR_HOLD_ID]
   pgmms resolve --db @a --conflict CASE_ID --keep NODE
@@ -95,6 +96,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "version", "--version":
 		fmt.Fprintln(stdout, "pgmms", version)
 		return 0
+	case "baseline":
+		return baseline(ctx, args[1:], stdout, stderr)
 	case "migrate":
 		return migrate(ctx, args[1:], stdout, stderr)
 	case "run":

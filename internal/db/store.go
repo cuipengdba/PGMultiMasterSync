@@ -57,10 +57,14 @@ func packetHash(data []byte) string {
 // Never accept symlinks, partial files, unexpectedly large objects or a digest
 // supplied solely by the filesystem.
 func (s *packetStore) read(digest string, limit int) ([]byte, error) {
+	return s.readObject(digest, ".pgmms", limit)
+}
+
+func (s *packetStore) readObject(digest, suffix string, limit int) ([]byte, error) {
 	if !digestName.MatchString(digest) {
 		return nil, errArchive
 	}
-	name := digest + ".pgmms"
+	name := digest + suffix
 	info, err := s.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 ||
 		!ownedByController(info) || info.Size() < 1 || info.Size() > int64(limit) {
@@ -85,10 +89,14 @@ func (s *packetStore) read(digest string, limit int) ([]byte, error) {
 // Publish without replacement. A crash can leave a private staging name,
 // but the final name can only refer to a fully written and flushed packet.
 func (s *packetStore) put(digest string, data []byte) error {
+	return s.putObject(digest, ".pgmms", data)
+}
+
+func (s *packetStore) putObject(digest, suffix string, data []byte) error {
 	if len(data) == 0 || len(data) > archiveLimit || packetHash(data) != digest {
 		return errArchive
 	}
-	name := digest + ".pgmms"
+	name := digest + suffix
 	if _, err := s.Lstat(name); errors.Is(err, os.ErrNotExist) {
 		tmp := ".pending-" + rand.Text()
 		f, err := s.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -109,7 +117,7 @@ func (s *packetStore) put(digest string, data []byte) error {
 	} else if err != nil {
 		return errArchive
 	}
-	if _, err := s.read(digest, len(data)); err != nil {
+	if _, err := s.readObject(digest, suffix, len(data)); err != nil {
 		return err
 	}
 	return nil
