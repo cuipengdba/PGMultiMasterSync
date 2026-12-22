@@ -18,7 +18,7 @@ import (
 	"github.com/cuipengdba/PGMultiMasterSync/internal/db"
 )
 
-const version = "0.8.0"
+const version = "0.9.0-dev"
 const help = `PGMultiMasterSync | 多主同步预览版
 
   pgmms doctor --db shop [--table public.items]
@@ -30,6 +30,7 @@ const help = `PGMultiMasterSync | 多主同步预览版
   pgmms migrate --db @a [--stage] 001-items.sql
   pgmms migrate --db @a --withdraw 001-items.sql
   pgmms archive --db @a [--dir /private/archive]
+  pgmms archive --space [--dir /private/archive]
   pgmms baseline --peers @a,@b,@c [--dir /private/baselines] [--check SHA256]
   pgmms run --peers @a,@b,@c [--via @ta,@tb,@tc] [--baseline SHA256] [--once] [--interval 10s]
   pgmms conflicts --db @a [--export CASE_ID_OR_HOLD_ID]
@@ -41,6 +42,7 @@ join 需要空库。sync 执行一轮双向同步，远端可使用 @服务名�
 设置 PGMMS_ARCHIVE 指向已有私有目录，sync 和 run 将归档新传输并尝试修复缺包。
 run 可用 --baseline 或 PGMMS_BASELINE 指定归档目录中的共同基线，用于核验缺失事务。
 archive 校验并补存已有封包。目录绝对路径，权限 0700，仅支持 Linux。
+archive --space 仅读取归档盘容量。预计使用率达到 95% 时暂停创建新文件。
 托管组用 deploy/pgactive/managed.sh 统一运行。status 可检查成员状态和控制器代次。
 仅发起节点可裁决。--export 会输出敏感原始事务与相关结构，请重定向至受保护文件。`
 

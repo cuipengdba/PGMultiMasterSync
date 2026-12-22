@@ -88,6 +88,15 @@ func repairRound(ctx context.Context, peers []string, id string, reports []linkR
 	defer cancel()
 	n, err := db.PrepareRecovery(work, peers, os.Getenv("PGMMS_ARCHIVE"), id)
 	if err != nil {
+		if db.RetryReason(err) == "archive-space" {
+			for i, r := range reports {
+				if needs(r) {
+					reports[i].Reason = "archive-space"
+				}
+			}
+			fmt.Fprintln(stderr, "归档空间不足，已保留历史，等待重试")
+			return false
+		}
 		fmt.Fprintln(stderr, "基线证据不足或不可用，保留缺口并等待重试")
 		return false
 	}

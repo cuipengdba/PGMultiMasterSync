@@ -4,6 +4,14 @@
 
 Version 0.5.0 can save each sealed packet before delivery. If a database later loses a packet but retains its local receipt, the next sync can restore that packet without replaying the business transaction.
 
+## Archive disk monitoring and protection
+
+In the v0.9 development build, run `pgmms archive --space` as the controller account with its usual `PGMMS_ARCHIVE` or pass `--dir`. It checks the archive filesystem without connecting to PostgreSQL or creating files. Poll the JSON fields `level`, `used_percent`, `available_bytes` and `total_bytes`.
+
+The levels are `ok` below 70%, `warning` from 70%, `high` from 85%, and `protected` from 95%. Protected status exits 1. Lower levels exit 0. A failed query exits nonzero without a valid report. Percentages reflect blocks available to an unprivileged user and round down. Allocate more space before the protected level. Monitor database and WAL volumes separately.
+
+The controller refuses to create a packet or baseline that would reach 95% utilization. Quotas or concurrent writers can also cause an actual write to fail. Existing files remain readable and local writes continue to log in the business database. Keep the archive enabled and preserve every required copy. Once space is available, the service retries automatically. Rerun a one-shot job with its original arguments.
+
 ## Setup
 
 Use a dedicated directory for each group on the Linux controller, owned by the controller account. The filesystem must support hard links and directory sync. Keep the directory separate from database and relay storage. Archives contain complete business data and decisions in plaintext.
@@ -51,6 +59,7 @@ Stop old workers and back up every database. Repeat `init` on each database with
 ## Diagnostics and limits
 
 - `receipts_installed: false` means the local receipt migration needs attention. `history_ok` and `missing_packets` check local metadata. They do not read the archive or certify other databases.
+- For `archive-space`, check free space and quota on the archive mount. Keep existing history and retry after adding capacity.
 - For `archive-unavailable`, check mounting, permissions, space, integrity and recovery limits. Preserve damaged files. Restore the original archive before retrying.
 - For `history-gap`, preserve all databases and archives. Without reliable evidence, keep joins, decisions and pruning paused for affected members.
 

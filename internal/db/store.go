@@ -98,10 +98,13 @@ func (s *packetStore) putObject(digest, suffix string, data []byte) error {
 	}
 	name := digest + suffix
 	if _, err := s.Lstat(name); errors.Is(err, os.ErrNotExist) {
+		if _, err := s.space(uint64(len(data))); err != nil {
+			return err
+		}
 		tmp := ".pending-" + rand.Text()
 		f, err := s.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
-			return errArchive
+			return archiveWriteError(err)
 		}
 		defer s.Remove(tmp)
 		n, err := f.Write(data)
@@ -109,10 +112,10 @@ func (s *packetStore) putObject(digest, suffix string, data []byte) error {
 			err = f.Sync()
 		}
 		if closeErr := f.Close(); err != nil || closeErr != nil || n != len(data) {
-			return errArchive
+			return archiveWriteError(errors.Join(err, closeErr))
 		}
 		if err = s.Link(tmp, name); err != nil && !errors.Is(err, os.ErrExist) {
-			return errArchive
+			return archiveWriteError(err)
 		}
 	} else if err != nil {
 		return errArchive
@@ -129,8 +132,8 @@ func (s *packetStore) flush() error {
 		return errArchive
 	}
 	defer dir.Close()
-	if dir.Sync() != nil {
-		return errArchive
+	if err := dir.Sync(); err != nil {
+		return archiveWriteError(err)
 	}
 	return nil
 }

@@ -23,15 +23,17 @@ func network(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	f.SetOutput(io.Discard)
 	local := f.String("db", "", "local database")
 	var peer, label, directory string
+	var space bool
 	if args[0] == "join" {
 		f.StringVar(&peer, "from", "", "source database")
 		f.StringVar(&label, "node", "", "new member name")
 	} else if args[0] == "sync" {
 		f.StringVar(&peer, "peer", "", "peer database")
 	} else if args[0] == "archive" {
+		f.BoolVar(&space, "space", false, "report archive filesystem headroom without connecting to a database")
 		f.StringVar(&directory, "dir", os.Getenv("PGMMS_ARCHIVE"), "private archive directory")
 	}
-	if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || !endpoint(*local) ||
+	if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || (!space && !endpoint(*local)) || (space && *local != "") ||
 		((args[0] == "join" || args[0] == "sync") && (!endpoint(peer) || peer == *local)) ||
 		(args[0] == "archive" && !filepath.IsAbs(directory)) || (args[0] == "join" && !nodeName.MatchString(label)) {
 		if err == flag.ErrHelp {
@@ -46,6 +48,17 @@ func network(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	var err error
 	switch args[0] {
 	case "archive":
+		if space {
+			report, err := db.CheckArchiveSpace(directory)
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			if json.NewEncoder(stdout).Encode(report) != nil || report.Level == "protected" {
+				return 1
+			}
+			return 0
+		}
 		var report db.ArchiveReport
 		report, err = db.Archive(ctx, *local, directory)
 		if err == nil && json.NewEncoder(stdout).Encode(report) != nil {

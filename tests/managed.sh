@@ -8,7 +8,7 @@ export LC_ALL=C TZ=UTC PGCONNECT_TIMEOUT=5 PGMMS_PEERS=@a,@b,@c
 manager=$(cd "$(dirname "$0")/../deploy/pgactive" && pwd -P)/managed.sh
 test_dir=$(cd "$(dirname "$0")" && pwd -P)
 scenario=${PGMMS_SCENARIO:-wal}
-[[ $scenario =~ ^(wal|retire|unknown|ddl)$ ]]
+[[ $scenario =~ ^(wal|retire|unknown|ddl|compound)$ ]]
 lab=false
 resume=false
 if [[ ${1:-} == --lab ]]; then
@@ -238,13 +238,19 @@ if [[ $scenario == ddl ]]; then
     echo 'PASS: bound controller recovered an absent transaction and delivered via pgactive'
     exit 0
 fi
-if [[ $scenario != wal ]]; then
+if [[ $scenario != wal && $scenario != compound ]]; then
     source "$test_dir/membership.sh"
     exit 0
 fi
 
 # Let A and B make progress without C, then let C write in isolation.
 if ! $lab; then stop c; fi
+if [[ $scenario == compound ]]; then
+    printf '%s\n' 'ALTER TABLE public.items RENAME COLUMN note TO label;' \
+        'ALTER TABLE public.items ADD COLUMN note text;' >001.sql
+    "$PGMMS" migrate --db @a 001.sql
+    sql a "UPDATE items SET note='fresh-a' WHERE id=1"
+fi
 sql a "INSERT INTO items VALUES(10,'A')"
 sql b "INSERT INTO items VALUES(11,'B')"
 if $lab; then
@@ -277,6 +283,57 @@ for i in {1..10}; do
 done
 ((lost>0))
 relay 1 17401 "SELECT slot_name,wal_status,invalidation_reason FROM pg_replication_slots WHERE plugin='pgactive'"
+if [[ $scenario == compound ]]; then
+    # C still uses the original column. The new note on A has a different
+    # identity even though its name equals C's old column name.
+    [[ $(sql c 'SELECT ddl_revision FROM pgmms.mesh') == 0 ]]
+    [[ $(sql b "SELECT label='a' AND note='fresh-a' FROM items WHERE id=1") == t ]]
+    sql c "INSERT INTO items VALUES(12,'C'); UPDATE items SET note='old-c' WHERE id=1;
+           UPDATE items SET note='cx' WHERE id=3; DELETE FROM items WHERE id=4"
+    [[ $(sql c 'SELECT count(*) FROM items') == 4 ]]
+    [[ $(sql c "SELECT count(*) FROM pgmms.packets WHERE origin=(SELECT node_id FROM pgmms.node)") == 1 ]]
+    echo 'PASS: isolated C retained revision zero writes while A and B used a newly allocated column'
+    # Only the controller may detach the lost transport member. No edits to
+    # pgactive catalogs or generation files, no invitation or manual repair.
+    report=$(once)
+    grep -q '"path":"direct"' <<<"$report"
+    [[ $(cat "$base/state") == 'pgmms-v1 active 2' && ! -e $base/g3 ]]
+    [[ $(cut -d' ' -f1 "$base/g1/maintenance") == wal_removed ]]
+    [[ $(cut -d' ' -f6-7 "$base/g1/maintenance") == 'ta tc' ]]
+    [[ $(cat "$base/g1/confirmed") == "$(sha256sum "$base/g1/maintenance"|cut -d' ' -f1)" ]]
+    for n in ta tb tc;do
+        [[ ! -e $base/g1/$n/postmaster.pid && -f $base/g1/$n.retired ]]
+        [[ $(cat "$base/g1/$n.pgid") != "$(cat "$base/g2/$n.pgid")" ]]
+    done
+    [[ $(business) == "$identity" ]]
+    PGMMS_CONTROL="$(cut -d' ' -f1 "$base/control")/1" reject "$PGMMS" sync --db @a --peer @c
+    for n in a b c;do
+        [[ $(sql "$n" "SELECT string_agg(id::text||'='||label,',' ORDER BY id) FROM items") == '1=old-c,2=b,3=cx,10=A,11=B,12=C' ]]
+        [[ $(sql "$n" "SELECT count(note)=1 AND max(note) FILTER (WHERE id=1)='fresh-a' FROM items") == t ]]
+        [[ $(sql "$n" "SELECT ddl_revision=1 AND pgmms.ledger_ok() AND pgmms.receipts_match()
+             AND (SELECT generation=2 FROM pgmms.controller)
+             AND NOT EXISTS(SELECT FROM pgmms.packets WHERE state<>'applied' OR digest<>pgmms.digest(body))
+             FROM pgmms.mesh") == t ]]
+        sql "$n" "INSERT INTO items(id,label) VALUES(ascii('$n'),'$n')"
+    done
+    report=$(once)
+    [[ $(grep -o '"path":"pgactive"' <<<"$report" |wc -l) == 6 ]]
+    idle=$(once)
+    [[ $(grep -o '"transactions":0' <<<"$idle" |wc -l) == 6 ]]
+    snapshot=''
+    for n in a b c;do
+        result=$(sql "$n" "SELECT count(*),pgmms.digest(jsonb_agg(to_jsonb(i) ORDER BY id)),
+           (SELECT count(*) FROM pgmms.packets WHERE state<>'applied'),
+           (SELECT pgmms.digest(jsonb_agg(digest ORDER BY origin,batch)) FROM pgmms.packets),
+           pgmms.receipts_match(),pgmms.ledger_ok() FROM items i")
+        [[ $result == 9\|*\|0\|*\|t\|t && ( -z $snapshot || $snapshot == "$result" ) ]]
+        echo "node=$n $result"
+        snapshot=$result
+    done
+    [[ $(cat "$base/state") == 'pgmms-v1 active 2' && ! -e $base/g3 && $(business) == "$identity" ]]
+    echo 'PASS: T10 WAL loss, confirmed automatic detach, migrated old edits and deletion, six paths restored'
+    exit 0
+fi
 sql a "UPDATE items SET note='ax' WHERE id=1"
 sql c "INSERT INTO items VALUES(12,'C'); UPDATE items SET note='cx' WHERE id=3; DELETE FROM items WHERE id=4"
 # Lose every business copy of C's first sealed packet as well as the transport WAL.
