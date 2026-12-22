@@ -16,7 +16,7 @@ Only grant DML permissions to writers. Protect the event log as you protect busi
 
 ## Column layout checks
 
-The v0.7 development build reports `layout_ok` for each table and the entire database. A column rename, a type or length change, a new column, a nullability change, and dropping and recreating a column under the same name now fail both local status and repeated registration. Preserve the existing mapping and data while investigating. [The regression results](../acceptance/layout.md) cover detection only. Offline schema conversion remains under development.
+The v0.7 development build reports `layout_ok` for each table and the entire database. A column rename, a type or length change, a new column, a nullability change, and dropping and recreating a column under the same name now fail both local status and repeated registration. Preserve the existing mapping and data while investigating. [The regression results](../acceptance/layout.md) cover detection only. Use [coordinator migrations](MIGRATIONS.md) for nullable additions, renames and supported widening while a writer is offline. Check `ddl_revision` and `migrations_ok` on every member. Narrowing and unknown branches remain unsupported.
 
 ## Transport tests
 

@@ -9,7 +9,7 @@ BEGIN
     IF (r->>'peer')::uuid IS DISTINCT FROM (SELECT node_id FROM pgmms.node)
         OR actor=(SELECT node_id FROM pgmms.node)
         OR (r->>'group')::uuid IS DISTINCT FROM (SELECT group_id FROM pgmms.mesh)
-        OR r->>'manifest' IS DISTINCT FROM pgmms.digest(pgmms.manifest())
+        OR r->>'manifest' IS DISTINCT FROM pgmms.sync_digest()
         OR NOT EXISTS(SELECT FROM pgmms.members WHERE member_id=actor AND state='active') THEN
         RAISE EXCEPTION 'unexpected sender or schema';
     END IF;

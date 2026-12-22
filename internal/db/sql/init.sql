@@ -92,6 +92,20 @@ SELECT NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='pgmms.versions'::reg
     AND attname='barrier' AND NOT attisdropped) AS setup_history \gset
 \if :setup_history
 -- include version.sql
+\endif
+SELECT to_regclass('pgmms.receipts') IS NULL AS setup_receipts \gset
+\if :setup_receipts
+-- include receipts.sql
+\endif
+SELECT to_regclass('pgmms.controller') IS NULL AS setup_controller \gset
+\if :setup_controller
+-- include controller.sql
+\endif
+SELECT to_regclass('pgmms.migrations') IS NULL AS setup_migration \gset
+\if :setup_migration
+-- include migration.sql
+-- include seal.sql
+-- include authorize.sql
 CREATE OR REPLACE FUNCTION pgmms.capture() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -123,7 +137,8 @@ BEGIN
     END IF;
     SELECT pk_columns, table_id, wire INTO keys, entity, columns_wire
     FROM pgmms.tables
-    WHERE relid = TG_RELID AND schema_name = TG_TABLE_SCHEMA AND table_name = TG_TABLE_NAME;
+    WHERE relid = TG_RELID AND schema_name = TG_TABLE_SCHEMA AND table_name = TG_TABLE_NAME
+        AND physical=pgmms.layout_of(TG_RELID) FOR SHARE;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'unregistered or renamed source table %.%', TG_TABLE_SCHEMA, TG_TABLE_NAME;
     END IF;
@@ -157,15 +172,6 @@ REVOKE ALL ON FUNCTION pgmms.capture() FROM PUBLIC;
 
 -- Replace the old replay handlers atomically with capture. Retain prior audits.
 -- include apply.sql
-\endif
-
-SELECT to_regclass('pgmms.receipts') IS NULL AS setup_receipts \gset
-\if :setup_receipts
--- include receipts.sql
-\endif
-SELECT to_regclass('pgmms.controller') IS NULL AS setup_controller \gset
-\if :setup_controller
--- include controller.sql
 \endif
 
 CREATE OR REPLACE FUNCTION pgmms.register(target text) RETURNS void
@@ -244,7 +250,8 @@ BEGIN
         END IF;
         PERFORM set_config('pgmms.init_added', 'false', true);
     ELSE
-        IF EXISTS (SELECT FROM pgmms.members WHERE member_id <> (SELECT node_id FROM pgmms.node)) THEN
+        IF (SELECT ddl_revision FROM pgmms.mesh)>0 OR
+           EXISTS (SELECT FROM pgmms.members WHERE member_id <> (SELECT node_id FROM pgmms.node)) THEN
             RAISE EXCEPTION 'cannot change replication scope after join';
         END IF;
         INSERT INTO pgmms.tables (relid, schema_name, table_name, pk_columns,physical,wire)

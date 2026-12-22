@@ -49,6 +49,8 @@ psql -X -d pgmms_demo -c \
 
 成功退出码为 0，检查失败、状态异常或数据库操作失败为 1，参数错误为 2。数据库命令的成功结果为 JSON。若连接中断或超时，先用原部署角色执行 `status`，再决定是否重复初始化。
 
+v0.7 开发版使用 [`pgmms migrate --db @a 001-items.sql`](MIGRATIONS.md) 提交加列、改名和无损扩宽。各库的 `ddl_revision` 表示业务结构版本，`migrations_ok` 核对迁移记录。固定的 `schema_version` 表示内部安装格式。
+
 v0.7 开发版会在整体和每张受管表上报告 `layout_ok`。若为 `false`，暂停对受影响表的写入并保留各端数据，核查列变更记录和原始定义。不要直接删除或重建列。重复执行 `init` 不会接纳变更后的列。见[五类列变更回归](acceptance/layout.md)。
 
 ## 当前限制

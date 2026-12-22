@@ -18,6 +18,13 @@ FROM pgmms.node,pgmms.mesh \gset
 \set history_ok false
 \set missing_packets NULL
 \endif
+SELECT to_regclass('pgmms.migrations') IS NOT NULL AS has_migrations \gset
+\if :has_migrations
+SELECT pgmms.ledger_ok() AS migrations_ok,ddl_revision FROM pgmms.mesh \gset
+\else
+\set migrations_ok false
+\set ddl_revision NULL
+\endif
 SELECT to_regclass('pgmms.mesh') IS NOT NULL AS has_mesh \gset
 SELECT to_regclass('pgmms.controller') IS NOT NULL AS has_controller \gset
 \if :has_controller
@@ -73,8 +80,9 @@ tracked AS (
 )
 SELECT json_build_object(
     'ok',coalesce((SELECT bool_and(healthy) FROM tracked),false) AND :conflicts=0 AND :waiting=0 AND :'history_ok'::boolean
-        AND :'identity_ok'::boolean AND :'local_state'='active',
+        AND :'identity_ok'::boolean AND :'migrations_ok'::boolean AND :'local_state'='active',
     'local_state',:'local_state','identity_ok',:'identity_ok'::boolean,'generation',:generation,
+    'ddl_revision',:ddl_revision,'migrations_ok',:'migrations_ok'::boolean,
     'layout_ok',coalesce((SELECT bool_and(layout_ok) FROM tracked),false),
     'receipts_installed',:'has_receipts'::boolean,'history_ok',:'history_ok'::boolean,'missing_packets',:missing_packets,
     'mode',CASE WHEN :generation>0 THEN 'managed' WHEN :members>1 THEN 'direct' ELSE 'local_capture' END,

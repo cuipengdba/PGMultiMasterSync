@@ -3,7 +3,7 @@ DO $$ BEGIN
     IF (SELECT coordinator FROM pgmms.mesh)<>(SELECT node_id FROM pgmms.node) THEN
         RAISE EXCEPTION 'issue invitations on the founding node';
     END IF;
-    PERFORM pgmms.manifest();
+    PERFORM pgmms.sync_digest();
     -- include check_history.sql
 END $$;
 WITH seed AS MATERIALIZED (

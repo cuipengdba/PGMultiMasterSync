@@ -17,7 +17,7 @@ integration:
 	  --tmpfs /tmp:rw,exec,size=1800m,mode=1777 \
 	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-linux-amd64,target=/opt/pgmms,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/tests,target=/tests,readonly" \
-	  --entrypoint bash $(PG_IMAGE) -ec 'bash /tests/integration.sh && bash /tests/mesh.sh && bash /tests/conflicts.sh && bash /tests/archive.sh'
+	  --entrypoint bash $(PG_IMAGE) -ec 'bash /tests/integration.sh && bash /tests/mesh.sh && bash /tests/conflicts.sh && bash /tests/archive.sh && bash /tests/migrations.sh'
 
 .PHONY: package
 package:

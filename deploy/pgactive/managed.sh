@@ -110,7 +110,7 @@ checkpoint(){
         row=$(psql -XqAtw -v ON_ERROR_STOP=1 -d "service=${s#@}" -c "
           SELECT node_id, group_id, coordinator,
               (SELECT string_agg(member_id::text,',' ORDER BY member_id) FROM pgmms.members WHERE state='active'),
-              pgmms.digest(pgmms.manifest()),
+              pgmms.sync_digest(),
               (SELECT encode(sha256(convert_to(coalesce(string_agg(origin::text||'/'||batch||'/'||digest,',' ORDER BY origin,batch),''),'UTF8')),'hex') FROM pgmms.packets)
           FROM pgmms.node,pgmms.mesh
           WHERE (SELECT count(*) FROM pgmms.members WHERE state='active')=3

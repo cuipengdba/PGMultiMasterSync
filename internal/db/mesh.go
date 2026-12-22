@@ -22,7 +22,7 @@ func script(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, part := range []string{"mesh", "version", "apply", "decision", "bootstrap", "receipts", "check_history", "controller"} {
+	for _, part := range []string{"mesh", "version", "migration", "seal", "authorize", "apply", "decision", "bootstrap", "receipts", "check_history", "controller"} {
 		marker := []byte("-- include " + part + ".sql")
 		if bytes.Contains(b, marker) {
 			src, e := queries.ReadFile("sql/" + part + ".sql")
@@ -75,9 +75,10 @@ SET LOCAL DateStyle='ISO, YMD';
 SET LOCAL bytea_output='hex';
 SET LOCAL row_security=off;
 SET LOCAL client_min_messages=warning;
+SET LOCAL pgmms.client='7';
 `)
 	switch action {
-	case "invite", "snapshot", "hello", "export", "receive", "conflicts", "resolve", "archive_info", "archive", "missing", "restore":
+	case "invite", "snapshot", "hello", "export", "receive", "conflicts", "resolve", "archive_info", "archive", "missing", "restore", "migrate", "changes", "upgrade":
 		// Refuse old handlers before redeeming an invitation or moving data.
 		sql.WriteString("SELECT barrier, edits FROM pgmms.versions,pgmms.receipts LIMIT 0;\n")
 		if action != "conflicts" {
@@ -174,6 +175,7 @@ type hello struct {
 	Through                            int64
 	Pending                            *bool
 	Contiguous                         bool
+	Revision                           int
 	Unresolved                         int
 	restored                           int
 }
@@ -348,6 +350,16 @@ func SyncVia(ctx context.Context, left, right string, pair RelayPair) (Result, e
 		return result, err
 	}
 	result.Restored = a.restored + b.restored
+	if a.Manifest != b.Manifest {
+		if a.Revision > b.Revision {
+			b, err = catchUp(ctx, left, right, a, b)
+		} else {
+			a, err = catchUp(ctx, right, left, b, a)
+		}
+		if err != nil {
+			return result, err
+		}
+	}
 	forward, err := deliver(ctx, left, right, a, b, pair, store)
 	if err != nil {
 		return result, err

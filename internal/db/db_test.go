@@ -37,7 +37,7 @@ func TestControllerIdentity(t *testing.T) {
 }
 
 func TestHistoryBeforeSeal(t *testing.T) {
-	for _, name := range []string{"invite", "snapshot", "export", "resolve"} {
+	for _, name := range []string{"invite", "snapshot", "export", "resolve", "migrate", "upgrade"} {
 		b, err := script(name)
 		check := bytes.Index(b, []byte("RAISE EXCEPTION 'missing transaction history'"))
 		seal := bytes.Index(b, []byte("PERFORM pgmms.seal()"))

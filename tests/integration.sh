@@ -139,6 +139,7 @@ drift(){
     grep -q '"layout_ok": false' "$work/rejected.log"
     grep -A2 '"name": "public.items"' "$work/rejected.log" | grep -q '"healthy": false'
     grep -A2 '"name": "public.positions"' "$work/rejected.log" | grep -q '"healthy": true'
+    reject 'unexpected layout admitted an unversioned write' sql -c "UPDATE items SET payload='blocked' WHERE id=1"
     reject 'repeat registration adopted a changed column' register A public.items
     check 'recorded column mapping changed' "SELECT pgmms.digest(physical||wire)='$original' FROM pgmms.tables WHERE table_name='items'"
 }

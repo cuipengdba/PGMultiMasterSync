@@ -18,6 +18,7 @@ BEGIN
         OR p.body->>'tx' IS DISTINCT FROM p.tx) THEN
         RAISE EXCEPTION 'invalid snapshot history';
     END IF;
+    PERFORM pgmms.sync_digest();
     PERFORM pgmms.seal();
     INSERT INTO pgmms.members(member_id,label) VALUES(peer,request->>'label');
     FOR t IN SELECT * FROM pgmms.tables ORDER BY relid LOOP
@@ -28,6 +29,8 @@ BEGIN
     RETURN jsonb_build_object(
         'member',peer,'coordinator',(SELECT coordinator FROM pgmms.mesh),'group',(SELECT group_id FROM pgmms.mesh),'manifest',pgmms.manifest(),'data',data,
         'members',(SELECT jsonb_agg(m) FROM pgmms.members m),
+        'migrations',coalesce((SELECT jsonb_agg(m ORDER BY revision) FROM pgmms.migrations m),'[]'),
+        'revision',(SELECT ddl_revision FROM pgmms.mesh),'tip',(SELECT ddl_tip FROM pgmms.mesh),
         'versions',coalesce((SELECT jsonb_agg(v) FROM pgmms.versions v),'[]'),
         'packets',coalesce((SELECT jsonb_agg(p) FROM pgmms.packets p),'[]'));
 END $$;

@@ -27,6 +27,7 @@ const help = `PGMultiMasterSync | 多主同步预览版
   pgmms invite --db shop
   pgmms join --db replica --from shop --node B < invite.txt
   pgmms sync --db shop --peer replica
+  pgmms migrate --db @a 001-items.sql
   pgmms archive --db @a [--dir /private/archive]
   pgmms run --peers @a,@b,@c [--via @ta,@tb,@tc] [--once] [--interval 10s]
   pgmms conflicts --db @a [--export CASE_ID]
@@ -93,6 +94,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "version", "--version":
 		fmt.Fprintln(stdout, "pgmms", version)
 		return 0
+	case "migrate":
+		return migrate(ctx, args[1:], stdout, stderr)
 	case "run":
 		return supervise(ctx, args[1:], stdout, stderr)
 	case "conflicts", "resolve":

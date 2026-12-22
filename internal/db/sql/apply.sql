@@ -106,7 +106,7 @@ BEGIN
                     PERFORM pgmms.apply_decision(packet.origin,packet.body);
                 ELSE
                     FOR e IN SELECT value FROM jsonb_array_elements(packet.body->'events') LOOP
-                        PERFORM pgmms.apply_event(packet.origin,e);
+                        PERFORM pgmms.apply_event(packet.origin,pgmms.translate_event(e));
                     END LOOP;
                 END IF;
                 UPDATE pgmms.packets SET state='applied',reason=NULL WHERE origin=packet.origin AND batch=packet.batch;

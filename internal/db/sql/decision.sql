@@ -38,6 +38,7 @@ BEGIN
         RETURN NULL;
     END IF;
     SELECT * INTO STRICT t FROM pgmms.tables WHERE table_id=(e->>'entity')::uuid;
+    e:=pgmms.translate_event(e);
     k:=pgmms.key_of(t.pk_columns,coalesce(nullif(e->'new','null'::jsonb),e->'old'));
     SELECT * INTO v FROM pgmms.versions WHERE entity_id=t.table_id AND row_key=k;
     IF NOT FOUND THEN RETURN NULL; END IF;
@@ -55,7 +56,7 @@ BEGIN
         AND jsonb_array_length(q.body->'events')=1
         AND q.body->'events'->0->'id'=v.clock->other_id::text;
     IF NOT FOUND THEN RETURN NULL; END IF;
-    other_event:=other.body->'events'->0;
+    other_event:=pgmms.translate_event(other.body->'events'->0);
     IF other_event->'parents' IS DISTINCT FROM base
        OR other_event->'entity' IS DISTINCT FROM e->'entity'
        OR other_event->'old' IS DISTINCT FROM e->'old'
@@ -116,12 +117,14 @@ BEGIN
         incoming:=second_packet; accepted:=first_packet;
     END IF;
     IF accepted.state<>'applied' OR incoming.state<>'conflict'
-       OR pgmms.case_for(incoming) IS DISTINCT FROM spec THEN
+       OR (pgmms.case_for(incoming)-'manifest') IS DISTINCT FROM (spec-'manifest')
+       OR (spec->>'manifest' IS DISTINCT FROM pgmms.digest(pgmms.manifest())
+           AND NOT EXISTS(SELECT FROM pgmms.migrations WHERE pgmms.digest(before_layout)=spec->>'manifest')) THEN
         RAISE SQLSTATE 'P1002' USING MESSAGE='decision no longer matches branches';
     END IF;
 
-    e:=incoming.body->'events'->0;
-    live:=accepted.body->'events'->0;
+    e:=pgmms.translate_event(incoming.body->'events'->0);
+    live:=pgmms.translate_event(accepted.body->'events'->0);
     SELECT * INTO STRICT t FROM pgmms.tables WHERE table_id=(e->>'entity')::uuid;
     k:=pgmms.key_of(t.pk_columns,coalesce(nullif(e->'new','null'::jsonb),e->'old'));
     target:=format('%I.%I',t.schema_name,t.table_name);

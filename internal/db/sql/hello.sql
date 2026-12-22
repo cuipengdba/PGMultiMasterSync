@@ -6,7 +6,7 @@ WITH spans AS MATERIALIZED (
     FROM pgmms.packets GROUP BY origin
 )
 SELECT jsonb_build_object(
-    'node',node_id,'group',group_id,'manifest',pgmms.digest(pgmms.manifest()),
+    'node',node_id,'group',group_id,'manifest',pgmms.sync_digest(),'revision',ddl_revision,
     'coordinator',coordinator,
     'active',coalesce((SELECT jsonb_object_agg(member_id::text,true)
                          FROM pgmms.members WHERE state='active'),'{}'::jsonb),
