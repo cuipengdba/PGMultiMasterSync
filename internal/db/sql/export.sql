@@ -5,7 +5,7 @@ BEGIN
     IF (h->>'group')::uuid IS DISTINCT FROM (SELECT group_id FROM pgmms.mesh)
        OR NOT EXISTS(SELECT FROM pgmms.members WHERE member_id=(h->>'node')::uuid AND state='active')
        OR (h->>'node')::uuid=(SELECT node_id FROM pgmms.node)
-       OR h->>'manifest' IS DISTINCT FROM pgmms.sync_digest() THEN
+       OR h->>'manifest' IS DISTINCT FROM pgmms.transfer_digest() THEN
         RAISE EXCEPTION 'peer identity, group or schema mismatch';
     END IF;
     -- include check_history.sql
@@ -18,6 +18,6 @@ part AS (
 )
 SELECT jsonb_build_object('node',node_id,'peer',pg_temp.input()->'node','group',group_id,
     'members',CASE WHEN node_id=coordinator THEN (SELECT jsonb_agg(m) FROM pgmms.members m) ELSE '[]'::jsonb END,
-    'manifest',pgmms.sync_digest(),'through',next_batch-1,
+    'manifest',pgmms.transfer_digest(),'through',next_batch-1,
     'packets',coalesce((SELECT jsonb_agg(jsonb_build_object('body',body,'digest',digest) ORDER BY batch) FROM part),'[]'::jsonb))
 FROM local,pgmms.mesh;

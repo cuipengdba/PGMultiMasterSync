@@ -94,11 +94,32 @@ END $$;
 CREATE OR REPLACE FUNCTION pgmms.drain() RETURNS int LANGUAGE plpgsql
 SET search_path = pg_catalog, pg_temp AS $$
 DECLARE packet record; e jsonb; applied int:=0; progress boolean; failure text;
+    blocks jsonb:=pgmms.layout_blocks();
+    affected jsonb;
 BEGIN
     INSERT INTO pgmms.replaying VALUES (pg_current_xact_id());
     LOOP
         progress:=false;
-        FOR packet IN SELECT origin,batch,body FROM pgmms.packets WHERE state='waiting' ORDER BY batch,origin FOR UPDATE LOOP
+        FOR packet IN SELECT origin,batch,body,digest,reason FROM pgmms.packets WHERE state='waiting' ORDER BY batch,origin FOR UPDATE LOOP
+            -- Never apply a prefix of a transaction that touches an unknown
+            -- local shape. Unrelated keys can still progress in this pass.
+            IF packet.reason='schema' AND (pgmms.digest(packet.body)<>packet.digest OR
+               NOT EXISTS(SELECT FROM pgmms.schema_holds h JOIN pgmms.receipts r USING(origin,batch,digest)
+                 WHERE h.origin=packet.origin AND h.batch=packet.batch AND h.digest=packet.digest
+                   AND r.state='waiting' AND r.reason='schema')) THEN
+                RAISE EXCEPTION 'missing or changed schema hold';
+            END IF;
+            IF blocks<>'{}' THEN
+                affected:=pgmms.affected(packet.body,blocks);
+                IF affected<>'{}' THEN
+                    INSERT INTO pgmms.schema_holds(origin,batch,digest,layouts)
+                        VALUES(packet.origin,packet.batch,packet.digest,affected)
+                        ON CONFLICT(origin,batch) DO NOTHING;
+                    UPDATE pgmms.packets SET reason='schema' WHERE origin=packet.origin
+                        AND batch=packet.batch AND reason IS DISTINCT FROM 'schema';
+                    CONTINUE;
+                END IF;
+            END IF;
             -- A subtransaction rolls back the entire source transaction,
             -- including earlier tables, if even its last change is blocked.
             BEGIN

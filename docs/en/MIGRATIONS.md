@@ -31,4 +31,10 @@ Use one to 32 semicolon-separated `ALTER TABLE schema.table` statements per file
 - Add nullable columns without defaults using smallint, integer, bigint, text, boolean, uuid, date or varchar(n).
 - Rename non-key columns. Widen smallint to integer or bigint, integer to bigint, or a bounded varchar to a longer varchar or text.
 - Each local migration takes exclusive locks on all tracked tables with a five-second lock timeout. Type changes can rewrite large tables. Plan a maintenance window. A failed step rolls back the pending sequence locally. Correct the dependency or lock issue and retry. Other databases may already be ahead.
-- The table set is fixed after the first migration. There are no compatibility views. Preserve all historical packets and the migration ledger. Unmanaged layout changes block writes on the affected table and stop that sync link. Dropping columns, narrowing, adding NOT NULL, changing primary keys and isolating unknown schema branches remain unsupported.
+- The table set is fixed after the first migration. There are no compatibility views. Preserve all historical packets and the migration ledger. Dropping columns, narrowing, adding NOT NULL and changing primary keys remain unsupported.
+
+## Local layout changes
+
+On the same registered revision, unexpected physical column changes block writes to that table. The receiver holds the entire affected transaction, including writes to other tables. Dependent edits wait. Independent transactions still move in both directions. A broken trigger, replaced table or invalid ledger still stops the link.
+
+Inspect `layout_ok`, `schema_holds` and the nonzero sync result with `blocked_tables`. Run `pgmms conflicts --db @c` on the affected member. For a sensitive, audited export use `pgmms conflicts --db @c --export "$hold_id"` in a protected environment. The export includes the original transaction and both column layouts. Repair the actual schema after verifying the data. The next round retries repaired tables even with no new packets. A same-name replacement does not qualify. Existing development groups also need to repeat `init` once per member. See the [three-VM test](../acceptance/isolation.md).

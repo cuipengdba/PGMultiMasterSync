@@ -65,42 +65,5 @@ LANGUAGE sql IMMUTABLE STRICT AS $$
     SELECT encode(sha256(convert_to(packet::text,'UTF8')),'hex')
 $$;
 
--- This first wire format intentionally supports only reproducible DDL.
-CREATE FUNCTION pgmms.manifest() RETURNS jsonb LANGUAGE plpgsql STABLE
-SET search_path = pg_catalog, pg_temp AS $$
-DECLARE t record; cols jsonb; result jsonb := '[]';
-BEGIN
-    IF EXISTS (SELECT FROM pg_extension WHERE extname='pgactive') OR
-       current_setting('server_encoding')<>'UTF8' THEN
-        RAISE EXCEPTION 'require UTF8 business database without pgactive';
-    END IF;
-    FOR t IN SELECT * FROM pgmms.tables ORDER BY schema_name,table_name LOOP
-        IF to_regclass(format('%I.%I',t.schema_name,t.table_name))::oid IS DISTINCT FROM t.relid
-          OR NOT EXISTS (SELECT FROM pg_class WHERE oid=t.relid AND relkind='r' AND relpersistence='p' AND NOT relrowsecurity)
-          OR EXISTS (SELECT FROM pg_inherits WHERE inhrelid=t.relid OR inhparent=t.relid)
-          OR EXISTS (SELECT FROM pg_constraint WHERE (conrelid=t.relid AND contype NOT IN ('p','n')) OR confrelid=t.relid)
-          OR EXISTS (SELECT FROM pg_index WHERE indrelid=t.relid AND indisunique AND NOT indisprimary)
-          OR EXISTS (SELECT FROM pg_trigger WHERE tgrelid=t.relid AND NOT tgisinternal
-                AND (tgfoid<>'pgmms.capture()'::regprocedure OR tgenabled<>'O'))
-          OR EXISTS (SELECT FROM pg_rewrite WHERE ev_class=t.relid)
-          OR EXISTS (SELECT FROM pg_attribute WHERE attrelid=t.relid AND attnum>0 AND NOT attisdropped
-             AND (atthasdef OR attidentity<>'' OR attgenerated<>'' OR attcollation NOT IN (0, 'pg_catalog."default"'::regcollation)))
-          OR t.pk_columns IS DISTINCT FROM (SELECT array_agg(a.attname::text ORDER BY k.ord)
-                FROM pg_index i CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(num,ord)
-                JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.num
-                WHERE i.indrelid=t.relid AND i.indisprimary AND i.indisvalid AND k.ord<=i.indnkeyatts)
-          OR (SELECT count(*) FROM pg_trigger WHERE tgrelid=t.relid AND NOT tgisinternal AND tgqual IS NULL
-                AND tgattr=''::int2vector AND tgnargs=0 AND ((tgname='pgmms_capture' AND tgtype=29)
-                OR (tgname='pgmms_block_truncate' AND tgtype=34)))<>2 THEN
-            RAISE EXCEPTION 'table % outside supported replication scope or triggers unhealthy', t.table_name;
-        END IF;
-        IF pgmms.layout_of(t.relid) IS DISTINCT FROM t.physical THEN
-            RAISE EXCEPTION 'unmanaged layout change on %',t.table_name;
-        END IF;
-        cols:=t.wire;
-        result := result || jsonb_build_object('schema',t.schema_name,'table',t.table_name,'id',t.table_id,'pk',t.pk_columns,'columns',cols);
-    END LOOP;
-    RETURN result;
-END $$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA pgmms FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA pgmms FROM PUBLIC;

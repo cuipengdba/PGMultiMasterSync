@@ -41,11 +41,13 @@ SELECT coalesce((SELECT state FROM pgmms.members,pgmms.node WHERE member_id=node
 \endif
 \if :has_mesh
 SELECT count(*) FILTER (WHERE state='conflict') AS conflicts,
+       count(*) FILTER (WHERE state='waiting' AND reason='schema') AS held,
        count(*) FILTER (WHERE state='waiting') AS waiting FROM pgmms.packets \gset
 SELECT count(*) AS members FROM pgmms.members WHERE state='active' \gset
 \else
 \set conflicts 0
 \set waiting 0
+\set held 0
 \set members 1
 \endif
 -- layout_of includes attnum, type modifiers and nullability. Use the
@@ -86,7 +88,7 @@ SELECT json_build_object(
     'layout_ok',coalesce((SELECT bool_and(layout_ok) FROM tracked),false),
     'receipts_installed',:'has_receipts'::boolean,'history_ok',:'history_ok'::boolean,'missing_packets',:missing_packets,
     'mode',CASE WHEN :generation>0 THEN 'managed' WHEN :members>1 THEN 'direct' ELSE 'local_capture' END,
-    'members',:members,'conflicts',:conflicts,'waiting',:waiting,
+    'members',:members,'conflicts',:conflicts,'waiting',:waiting,'schema_holds',:held,
     'node',node_name,'node_id',node_id,'database',current_database(),
     'schema_version',schema_version,
     'tables',(SELECT json_agg(tracked ORDER BY name) FROM tracked),

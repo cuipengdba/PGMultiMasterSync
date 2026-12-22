@@ -170,6 +170,11 @@ END
 $capture$;
 REVOKE ALL ON FUNCTION pgmms.capture() FROM PUBLIC;
 
+\endif
+SELECT to_regclass('pgmms.schema_holds') IS NULL AS setup_isolation \gset
+\if :setup_isolation
+-- Upgrade existing v0.7 development groups without rewriting their ledger.
+-- include isolation.sql
 -- Replace the old replay handlers atomically with capture. Retain prior audits.
 -- include apply.sql
 \endif

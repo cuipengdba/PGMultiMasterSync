@@ -22,7 +22,7 @@ func script(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, part := range []string{"mesh", "version", "migration", "seal", "authorize", "apply", "decision", "bootstrap", "receipts", "check_history", "controller"} {
+	for _, part := range []string{"mesh", "version", "migration", "isolation", "seal", "authorize", "apply", "decision", "bootstrap", "receipts", "check_history", "controller"} {
 		marker := []byte("-- include " + part + ".sql")
 		if bytes.Contains(b, marker) {
 			src, e := queries.ReadFile("sql/" + part + ".sql")
@@ -176,6 +176,8 @@ type hello struct {
 	Pending                            *bool
 	Contiguous                         bool
 	Revision                           int
+	Blocked                            int
+	Resume                             bool
 	Unresolved                         int
 	restored                           int
 }
@@ -183,7 +185,7 @@ type hello struct {
 // Validate membership even if there is no payload to send. The founder
 // must still introduce new peers before two existing members talk to them.
 func (h hello) idleFor(target hello) bool {
-	if h.Pending == nil || *h.Pending || h.Through != target.Received[h.Node] {
+	if target.Resume || h.Pending == nil || *h.Pending || h.Through != target.Received[h.Node] {
 		return false
 	}
 	if h.Node == h.Coordinator {
@@ -209,6 +211,7 @@ type delivery struct {
 type Result struct {
 	OK         bool       `json:"ok"`
 	Restored   int        `json:"restored,omitempty"`
+	Blocked    int        `json:"blocked_tables,omitempty"`
 	Links      []delivery `json:"links"`
 	Unresolved int        `json:"unresolved"`
 }
@@ -284,7 +287,7 @@ func deliver(ctx context.Context, from, to string, source, target hello, pair Re
 			if start < high {
 				return d, errors.New("required history is missing")
 			}
-			if len(block.Members) == 0 {
+			if len(block.Members) == 0 && !target.Resume {
 				return d, nil
 			}
 		}
@@ -372,6 +375,7 @@ func SyncVia(ctx context.Context, left, right string, pair RelayPair) (Result, e
 	// this origin. An idle direction retains its target's inspected value.
 	result.Links = []delivery{forward, reverse}
 	result.Unresolved = forward.unresolved + reverse.unresolved
-	result.OK = result.Unresolved == 0
+	result.Blocked = a.Blocked + b.Blocked
+	result.OK = result.Unresolved == 0 && result.Blocked == 0
 	return result, nil
 }

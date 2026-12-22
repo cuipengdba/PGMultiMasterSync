@@ -15,6 +15,20 @@ DECLARE
 BEGIN
     IF case_id IS NULL OR case_id !~ '^[0-9a-f]{64}$' OR keep IS NULL THEN RAISE EXCEPTION 'invalid case'; END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('pgmms receive',0));
+    -- The receiving member owns the observed layouts. A schema hold can
+    -- be exported for recovery, but it can never be settled by --keep.
+    IF keep='' THEN
+        SELECT jsonb_build_object('hold_id',h.digest,'layouts',h.layouts,'original',p.body,
+            'recorded_at',h.recorded_at,'state',p.state) INTO originals
+          FROM pgmms.schema_holds h JOIN pgmms.packets p USING(origin,batch,digest)
+            JOIN pgmms.receipts r USING(origin,batch,digest)
+          WHERE h.digest=case_id AND p.digest=pgmms.digest(p.body)
+            AND (p.tx,p.state,p.reason) IS NOT DISTINCT FROM (r.tx,r.state,r.reason);
+        IF FOUND THEN
+            INSERT INTO pgmms.review_log(case_id,action) VALUES(case_id,'export');
+            RETURN originals;
+        END IF;
+    END IF;
     SELECT node_id,group_id INTO STRICT self,cluster_id FROM pgmms.node,pgmms.mesh
       WHERE node_id=coordinator AND EXISTS(SELECT FROM pgmms.members WHERE member_id=node_id AND state='active');
     FOR t IN SELECT * FROM pgmms.tables ORDER BY relid LOOP

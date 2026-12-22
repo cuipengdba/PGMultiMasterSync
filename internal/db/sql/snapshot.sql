@@ -19,6 +19,9 @@ BEGIN
         RAISE EXCEPTION 'invalid snapshot history';
     END IF;
     PERFORM pgmms.sync_digest();
+    IF EXISTS (SELECT FROM pgmms.packets WHERE state='waiting' AND reason='schema') THEN
+        RAISE EXCEPTION 'resume local schema holds before bootstrap';
+    END IF;
     PERFORM pgmms.seal();
     INSERT INTO pgmms.members(member_id,label) VALUES(peer,request->>'label');
     FOR t IN SELECT * FROM pgmms.tables ORDER BY relid LOOP

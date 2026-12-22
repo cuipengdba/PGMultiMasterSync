@@ -38,6 +38,7 @@ BEGIN
         RETURN NULL;
     END IF;
     SELECT * INTO STRICT t FROM pgmms.tables WHERE table_id=(e->>'entity')::uuid;
+    IF pgmms.layout_of(t.relid) IS DISTINCT FROM t.physical THEN RETURN NULL; END IF;
     e:=pgmms.translate_event(e);
     k:=pgmms.key_of(t.pk_columns,coalesce(nullif(e->'new','null'::jsonb),e->'old'));
     SELECT * INTO v FROM pgmms.versions WHERE entity_id=t.table_id AND row_key=k;
@@ -75,7 +76,7 @@ BEGIN
     b:=pgmms.branch(other);
     IF a IS NULL OR b IS NULL THEN RETURN NULL; END IF;
     RETURN jsonb_build_object('version',1,'group',(SELECT group_id FROM pgmms.mesh),
-        'manifest',pgmms.digest(pgmms.manifest()),'table',t.schema_name||'.'||t.table_name,
+        'manifest',pgmms.digest(pgmms.checked_manifest(true)),'table',t.schema_name||'.'||t.table_name,
         'first',CASE WHEN p.origin<other.origin THEN a ELSE b END,
         'second',CASE WHEN p.origin<other.origin THEN b ELSE a END);
 END $$;
@@ -118,7 +119,7 @@ BEGIN
     END IF;
     IF accepted.state<>'applied' OR incoming.state<>'conflict'
        OR (pgmms.case_for(incoming)-'manifest') IS DISTINCT FROM (spec-'manifest')
-       OR (spec->>'manifest' IS DISTINCT FROM pgmms.digest(pgmms.manifest())
+       OR (spec->>'manifest' IS DISTINCT FROM pgmms.digest(pgmms.checked_manifest(true))
            AND NOT EXISTS(SELECT FROM pgmms.migrations WHERE pgmms.digest(before_layout)=spec->>'manifest')) THEN
         RAISE SQLSTATE 'P1002' USING MESSAGE='decision no longer matches branches';
     END IF;
