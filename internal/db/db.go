@@ -27,6 +27,13 @@ func arguments(r Request) []string {
 	return []string{"-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=terse", "-v", "node=" + r.Node, "-v", "table=" + r.Table, "-d", r.Database, "-f", "-"}
 }
 
+// Noninteractive psql uses status 2 for connection failures. Its first
+// diagnostic line can contain a host, port, socket path or service details.
+func connectionFailed(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 2
+}
+
 func Execute(ctx context.Context, r Request) ([]byte, bool, error) {
 	script, err := script(r.Command)
 	if err != nil {
@@ -40,6 +47,9 @@ func Execute(ctx context.Context, r Request) ([]byte, bool, error) {
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, false, fmt.Errorf("操作已取消或超时，请用 status 核对实际状态: %w", ctx.Err())
+		}
+		if connectionFailed(err) {
+			return nil, false, errConnection
 		}
 		if errors.Is(err, exec.ErrNotFound) {
 			return nil, false, errors.New("未找到 psql，请安装 PostgreSQL 18 客户端并加入 PATH")

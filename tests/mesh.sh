@@ -175,6 +175,16 @@ check b 'SELECT count(*)=2 FROM pgmms.members'
 "$bin" run --peers @a,@b,@c --once
 check b 'SELECT count(*)=3 FROM pgmms.members'
 pg_ctl -D c -m fast -w stop >/dev/null
+check_offline(){
+    local rc=0
+    "$bin" "$@" >offline.out 2>offline.err || rc=$?
+    [[ $rc == 1 && ! -s offline.out ]]
+    [[ $(cat offline.err) == 'database connection failed' ]]
+}
+check_offline doctor --db @c --table public.items
+check_offline init --db @c --node C --table public.items
+check_offline status --db @c
+echo 'PASS: doctor, init and status hide connection details when a service is offline'
 sql a -c "INSERT INTO items SELECT i,'origin a',1 FROM generate_series(10000,14999) i"
 sql b -c "INSERT INTO items SELECT i,'origin b',2 FROM generate_series(15000,19999) i"
 rc=0

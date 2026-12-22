@@ -23,6 +23,10 @@ Use [libpq services](../../configs/pg_service.conf.example) with verified TLS an
 
 ## Retry and verification
 
+After a reboot, confirm that PostgreSQL has recovered from the original data directory and accepts connections. Keep the worker running. Check for catch-up followed by idle rounds, then compare node identities, pending transactions and data digests. See the [power loss and credential rotation test](POWER.md).
+
+When noninteractive psql reports a connection failure, `doctor`, `init` and `status` exit with code 1 and print `database connection failed` in the v0.9 development build. After a password rotation, check the worker's protected password file and review server connection logs on a trusted terminal. Keep passwords out of command arguments.
+
 In the v0.9 development build, a continuous `pgmms run` tracks connection failures separately for each pair. A [noninteractive psql connection failure](https://www.postgresql.org/docs/18/app-psql.html#APP-PSQL-EXIT-STATUS) returns `state=retry` and `reason=connection`. Check credentials and service settings as well as reachability. Configure `connect_timeout` per service to limit the time spent waiting for a connection.
 
 The randomized delay starts at 1–2 seconds and doubles up to 30–60 seconds. A skipped pair reports the remaining delay in `retry_after_ms`. It reconnects on its next scheduled poll after that delay. Other pairs and `--interval` also affect the time between attempts. A successful connection or another error resets the delay. One-shot calls, including the managed controller's `--once` calls, keep no retry state across runs.
