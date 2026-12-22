@@ -41,32 +41,32 @@ func (s *packetStore) save(ctx context.Context, packets []json.RawMessage, group
 
 // Recovery uses the local receipt, never an archive-supplied acknowledgement.
 // Load and verify the complete missing set before opening a write transaction.
-func (s *packetStore) restore(ctx context.Context, database, peer string, h hello) (int, int, error) {
+func (s *packetStore) restore(ctx context.Context, database, peer string, h hello) (recovery, error) {
 	data, err := exchange(ctx, database, "missing", nil, nil)
 	if err != nil {
-		return 0, 0, err
+		return recovery{}, err
 	}
-	var missing []string
+	var missing []ticket
 	if json.Unmarshal(data, &missing) != nil {
-		return 0, 0, errHistory
+		return recovery{}, errHistory
 	}
-	plan, err := s.collect(ctx, peer, h, missing)
+	plan, err := s.collect(ctx, database, peer, h, missing)
 	if err != nil {
-		return 0, 0, err
+		return recovery{}, err
 	}
 	request, err := json.Marshal(map[string]any{"node": h.Node, "group": h.Group, "manifest": h.Manifest, "bodies": plan.bodies, "donor": plan.donor})
 	if err != nil {
-		return 0, 0, errArchive
+		return recovery{}, errArchive
 	}
 	raw, err := exchange(ctx, database, "restore", request, nil)
 	if err != nil {
-		return 0, 0, err
+		return recovery{}, err
 	}
 	var out struct{ Restored int }
 	if json.Unmarshal(raw, &out) != nil || out.Restored != len(missing) {
-		return 0, 0, errArchive
+		return recovery{}, errArchive
 	}
-	return out.Restored, plan.fetched, nil
+	return plan, nil
 }
 
 // Archive backfills sealed history that predates archive-enabled transport.

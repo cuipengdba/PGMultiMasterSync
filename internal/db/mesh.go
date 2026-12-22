@@ -78,7 +78,7 @@ SET LOCAL client_min_messages=warning;
 SET LOCAL pgmms.client='7';
 `)
 	switch action {
-	case "invite", "snapshot", "hello", "export", "receive", "conflicts", "resolve", "archive_info", "archive", "missing", "rescue", "restore", "migrate", "changes", "upgrade":
+	case "invite", "snapshot", "hello", "export", "receive", "conflicts", "resolve", "archive_info", "archive", "missing", "rescue", "rebuild", "restore", "migrate", "changes", "upgrade":
 		// Refuse old handlers before redeeming an invitation or moving data.
 		sql.WriteString("SELECT barrier, edits FROM pgmms.versions,pgmms.receipts LIMIT 0;\n")
 		if action != "conflicts" {
@@ -180,7 +180,7 @@ type hello struct {
 	Invalid                            int
 	Resume                             bool
 	Unresolved                         int
-	restored, fetched                  int
+	restored, fetched, rebuilt         int
 }
 
 // Validate membership even if there is no payload to send. The founder
@@ -213,6 +213,7 @@ type Result struct {
 	OK         bool       `json:"ok"`
 	Restored   int        `json:"restored,omitempty"`
 	FromPeer   int        `json:"from_peer,omitempty"`
+	FromOutbox int        `json:"from_outbox,omitempty"`
 	Blocked    int        `json:"blocked_tables,omitempty"`
 	Invalid    int        `json:"unrepresentable,omitempty"`
 	Links      []delivery `json:"links"`
@@ -238,7 +239,7 @@ func inspect(ctx context.Context, database string, store *packetStore, action, p
 		if store == nil && peer == "" {
 			return h, errHistory
 		}
-		n, fetched, err := store.restore(ctx, database, peer, h)
+		plan, err := store.restore(ctx, database, peer, h)
 		if err != nil {
 			return h, err
 		}
@@ -249,7 +250,7 @@ func inspect(ctx context.Context, database string, store *packetStore, action, p
 		if fresh.Group != h.Group || fresh.Node != h.Node || fresh.Manifest != h.Manifest {
 			return h, errHistory
 		}
-		fresh.restored, fresh.fetched = n, fetched
+		fresh.restored, fresh.fetched, fresh.rebuilt = len(plan.bodies), plan.fetched, plan.rebuilt
 		return fresh, nil
 	}
 	return h, nil
@@ -357,6 +358,7 @@ func SyncVia(ctx context.Context, left, right string, pair RelayPair) (Result, e
 	}
 	result.Restored = a.restored + b.restored
 	result.FromPeer = a.fetched + b.fetched
+	result.FromOutbox = a.rebuilt + b.rebuilt
 	if a.Manifest != b.Manifest {
 		if a.Revision > b.Revision {
 			b, err = catchUp(ctx, left, right, a, b)

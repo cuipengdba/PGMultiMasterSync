@@ -259,6 +259,12 @@ sql c "INSERT INTO items VALUES(12,'C'); UPDATE items SET note='cx' WHERE id=3; 
 hash=$(sql c "SELECT digest FROM pgmms.packets WHERE origin=(SELECT node_id FROM pgmms.node) AND batch=1")
 [[ $hash =~ ^[a-f0-9]{64}$ ]]
 mv "vault/$hash.pgmms" original
+# Withhold the writer's matching change events too. Never alter pending
+# writes. These disposable test databases were empty before this test.
+sql c "CREATE TABLE withheld_events AS WITH moved AS (
+    DELETE FROM pgmms.outbox WHERE txid::text=(SELECT tx FROM pgmms.receipts WHERE digest='$hash')
+    RETURNING *) SELECT * FROM moved"
+[[ $(sql c "SELECT count(*)>0 FROM withheld_events") == t ]]
 for n in a b c; do
     [[ $(sql "$n" "DELETE FROM pgmms.packets WHERE digest='$hash' RETURNING 1") == 1 ]]
 done
@@ -268,7 +274,7 @@ grep -q '"reason":"archive-unavailable"' gap.json
 [[ $(sql c 'SELECT next_batch FROM pgmms.mesh') == 2 ]]
 [[ $(sql c 'SELECT count(*) FROM pgmms.packets WHERE origin=(SELECT node_id FROM pgmms.node)') == 0 ]]
 mv original "vault/$hash.pgmms"
-echo 'PASS: missing packet plus WAL loss blocked relay replacement until archive returned'
+echo 'PASS: absent packets, source events and WAL blocked relay replacement until archive returned'
 # Inject failure between the first and second new clusters. The controller
 # should already have drained the business histories and fenced generation 1.
 mkdir fault
@@ -288,7 +294,8 @@ PATH="$root/fault:$PATH" once >detached.log || rc=$?
 grep -q '"path":"direct"' detached.log
 grep -q '"restored":2' detached.log
 grep -q '"restored":1' detached.log
-if grep -q '"from_peer"' detached.log; then exit 1; fi
+if grep -Eq '"from_peer"|"from_outbox"' detached.log; then exit 1; fi
+sql c "INSERT INTO pgmms.outbox OVERRIDING SYSTEM VALUE TABLE withheld_events; DROP TABLE withheld_events"
 [[ $(relay 1 17401 "SELECT node_status FROM pgactive.pgactive_nodes WHERE node_name='tc'") == k ]]
 [[ $(relay 1 17401 "SELECT count(*) FROM pgmms_relay.packets WHERE body ? 'maintenance'") == 1 ]]
 task=$(cut -d' ' -f2 "$base/g1/maintenance")

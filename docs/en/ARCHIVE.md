@@ -36,6 +36,12 @@ A local receipt is required. If no archive is configured or a file is absent, th
 
 One attempt uses one peer plus any local archive. When the set is incomplete the database stays unchanged. Subsequent rounds can try other links. See the [three-guest test](../acceptance/peer-recovery.md).
 
+## Rebuilding from the writer
+
+When both sides lack a packet and its archive is absent, the v0.8 development build can reconstruct normal DML during synchronization if the original writer is one of the two endpoints. The optional `from_outbox` count is included in `restored` and excludes intact peer copies.
+
+The writer must have its applied receipt and all original events. The original transaction number, batch, event order, parent clocks and row images are preserved. The code checks up to eight recent positive schema revisions, revision zero and the earlier encoding without a revision field. Only a complete match to the original digest is accepted. This path cannot reconstruct decisions. Preserve the databases and archives when no encoding matches or the source evidence is gone. [Test results](../acceptance/outbox-recovery.md) cover a missing transaction and later schema changes.
+
 ## Upgrade from v0.4.0
 
 Test on isolated copies. Pause writers and finish synchronization with the old binary. Check membership, data, row versions and transaction digests across all nodes with no unresolved transactions. If history is already incomplete, pause joins and decisions and preserve all copies. An upgrade cannot reconstruct missing receipts.
