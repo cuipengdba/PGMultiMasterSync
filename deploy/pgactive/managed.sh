@@ -148,18 +148,15 @@ checkpoint(){
     [[ $(cat "$base/identity") == "$identity" ]] || fail 'business identity changed'
 }
 
-start_node(){
+stage_node(){
     local n=$1 d=$group/$1 id stage method=${PGMMS_INITDB_SYNC_METHOD-fsync}
-    [[ ! -e $d.retired && ! -L $d.retired ]] || fail 'retired generation'
-    [[ ! -L $d && ! -L $d.pgid && ! -L $d.install ]] || fail 'unsafe transport path'
-    if [[ ! -e $d ]]; then
-        [[ $phase == building && ! -e $d.pgid ]] || fail 'missing transport history'
-        [[ $method == fsync || $method == syncfs ]] || fail 'invalid initdb sync method'
-        # Never hand an incomplete PGDATA to start_node or retire_group. Leave
-        # interrupted staging directories for inspection, never start them.
-        stage=$(mktemp -d "$d.init.XXXXXXXX")
-        local_pg initdb --sync-method="$method" --no-locale -E UTF8 --auth-local=peer --auth-host=reject -D "$stage" >/dev/null
-        cat >>"$stage/postgresql.conf" <<EOF
+    [[ $phase == building && ! -e $d.pgid ]] || fail 'missing transport history'
+    [[ $method == fsync || $method == syncfs ]] || fail 'invalid initdb sync method'
+    # Never hand an incomplete PGDATA to start_node or retire_group. Leave
+    # interrupted staging directories for inspection, never start them.
+    stage=$(mktemp -d "$d.init.XXXXXXXX")
+    local_pg initdb --data-checksums --sync-method="$method" --no-locale -E UTF8 --auth-local=peer --auth-host=reject -D "$stage" >/dev/null
+    cat >>"$stage/postgresql.conf" <<EOF
 listen_addresses=''
 port=${port[$n]}
 unix_socket_directories='$group'
@@ -176,26 +173,62 @@ max_slot_wal_keep_size='256MB'
 shared_preload_libraries='pgactive'
 output_plugin_libraries='pgactive,pgoutput'
 EOF
-        sync "$stage/postgresql.conf"
-        id=$(local_pg pg_controldata "$stage" | awk '/^Database system identifier:/{print $NF}')
-        [[ $id =~ ^[0-9]+$ ]] || fail 'invalid staged identity'
-        save "$d.install" "$id"
-        mv -Tn "$stage" "$d"
-        [[ ! -e $stage ]] || fail 'transport target exists'
+    sync "$stage/postgresql.conf"
+    id=$(local_pg pg_controldata "$stage" | awk '/^Database system identifier:/{print $NF}')
+    [[ $id =~ ^[0-9]+$ ]] || fail 'invalid staged identity'
+    save "$d.install" "$id"
+    mv -Tn "$stage" "$d"
+    [[ ! -e $stage ]] || fail 'transport target exists'
+    sync "$group"
+}
+
+# Check the private installation record on both sides of the offline scan.
+# A postmaster may have appeared while the scan was running.
+candidate_id(){
+    local d=$1 id
+    private_file "$d.install" && owned "$d" &&
+        [[ ! -L $d.pgid && ! -e $d/postmaster.pid && ! -L $d/postmaster.pid &&
+           ! -e $d/postmaster.opts && ! -L $d/postmaster.opts &&
+           -f $d/PG_VERSION && ! -L $d/PG_VERSION && $(cat "$d/PG_VERSION") == 18 ]] ||
+        fail 'unexpected transport installation'
+    id=$(local_pg pg_controldata "$d" | awk '/^Database system identifier:/{print $NF}') ||
+        fail 'unreadable staged identity'
+    [[ $id =~ ^[0-9]+$ && $id == "$(cat "$d.install")" ]] || fail 'staged identity mismatch'
+    printf '%s\n' "$id"
+}
+
+start_node(){
+    local n=$1 d=$group/$1 id summary rc
+    [[ ! -e $d.retired && ! -L $d.retired ]] || fail 'retired generation'
+    [[ ! -L $d && ! -L $d.pgid && ! -L $d.install ]] || fail 'unsafe transport path'
+    if [[ ! -e $d ]]; then stage_node "$n"; fi
+    # Only an installation that has never started can be replaced here.
+    # A fixed quarantine path limits replacement to once per relay in this generation.
+    while [[ $phase == building && -e $d.install ]]; do
+        id=$(candidate_id "$d")
+        rc=0
+        summary=$(local_pg pg_checksums --check -D "$d" 2>/dev/null) || rc=$?
+        [[ $(candidate_id "$d") == "$id" ]] || fail 'candidate changed during checksum scan'
+        if ((rc == 0)); then
+            grep -Eq '^Bad checksums: +0$' <<<"$summary" || fail 'candidate checksum scan inconclusive'
+            if [[ ! -e $d.pgid ]]; then save "$d.pgid" "$id"; fi
+            verify_dir "$d"
+            unlink "$d.install"
+            sync "$group"
+            break
+        fi
+        # Failed reads and unavailable tools also exit nonzero. Require the
+        # explicit PG18 bad-page count before moving anything.
+        [[ $rc == 1 ]] && grep -Eq '^Bad checksums: +[1-9][0-9]*$' <<<"$summary" ||
+            fail 'candidate checksum scan inconclusive'
+        [[ ! -e $d.pgid && ! -e $d.damaged && ! -L $d.damaged ]] ||
+            fail 'damaged candidate already pinned or quarantine occupied'
+        mv -Tn "$d" "$d.damaged"
+        [[ ! -e $d ]] && owned "$d.damaged" || fail 'could not isolate damaged candidate'
         sync "$group"
-    fi
-    # An interrupted rename may leave a complete directory without its final
-    # pin. Only the private pre-rename record can authorize this step.
-    if [[ $phase == building && -e $d.install ]]; then
-        private_file "$d.install" && owned "$d" && [[ ! -e $d/postmaster.pid && ! -e $d/postmaster.opts ]] ||
-            fail 'unexpected transport installation'
-        id=$(local_pg pg_controldata "$d" | awk '/^Database system identifier:/{print $NF}')
-        [[ $id =~ ^[0-9]+$ && $id == "$(cat "$d.install")" ]] || fail 'staged identity mismatch'
-        if [[ ! -e $d.pgid ]]; then save "$d.pgid" "$id"; fi
-        verify_dir "$d"
-        unlink "$d.install"
-        sync "$group"
-    fi
+        echo "relay generation=$gen isolated damaged candidate=$n" >&2
+        stage_node "$n"
+    done
     verify_dir "$d"
     if ! local_pg pg_ctl -D "$d" status >/dev/null; then
         local_pg pg_ctl -D "$d" -l "$d.log" -w -t 240 start >/dev/null

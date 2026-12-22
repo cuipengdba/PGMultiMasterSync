@@ -16,6 +16,8 @@ jobs:
           cache: false
       - run: |
           bash -n deploy/pgactive/managed.sh
+          bash -n tests/managed.sh
+          bash -n tests/managed-damage.sh
           bash -n tests/network.sh
           bash -n tests/replay.sh
           bash -n tests/alerting.sh

@@ -10,6 +10,12 @@ test_dir=$(cd "$(dirname "$0")" && pwd -P)
 scenario=${PGMMS_SCENARIO:-wal}
 service_pid=''
 daemon=false
+damage=false
+if [[ $scenario == damage ]]; then
+    damage=true
+    scenario=wal
+    source "$test_dir/managed-damage.sh"
+fi
 if [[ $scenario == daemon ]];then
     daemon=true
     scenario=compound
@@ -478,6 +484,7 @@ printf '0\n' >"$base/g2/tb.install"
 reject once
 [[ ! -e $base/g2/tb.pgid && ! -e $base/g2/tb/postmaster.pid ]]
 printf '%s\n' "$pending_id" >"$base/g2/tb.install"
+if $damage; then damage_candidate; fi
 
 # A new transaction during the cutover must be delivered by the replacement.
 export REAL_BIN=$PGMMS
@@ -496,8 +503,12 @@ echo "$report"
 [[ $(grep -o '"path":"pgactive"' <<<"$report" | wc -l) == 2 ]]
 [[ $(cat "$base/state") == 'pgmms-v1 active 2' && ! -e $base/g3 ]]
 [[ $(cat "$base/g2/ta.pgid") == "$old_candidate" ]]
-[[ $(cat "$base/g2/tb.pgid") == "$pending_id" && ! -e $base/g2/tb.install ]]
-echo 'PASS: partial initdb isolated, incorrect pin rejected and published candidate resumed without replacement'
+if $damage; then
+    check_replacement
+else
+    [[ $(cat "$base/g2/tb.pgid") == "$pending_id" && ! -e $base/g2/tb.install ]]
+    echo 'PASS: partial initdb isolated, incorrect pin rejected and published candidate resumed without replacement'
+fi
 PGMMS_CONTROL="$(cut -d' ' -f1 "$base/control")/1" reject "$PGMMS" sync --db @a --peer @c
 for n in a b c; do [[ $(sql "$n" 'SELECT generation FROM pgmms.controller') == 2 ]]; done
 for n in ta tb tc; do [[ $(cat "$base/g1/$n.pgid") != "$(cat "$base/g2/$n.pgid")" ]]; done
@@ -511,6 +522,7 @@ assert_same '1=ax,2=b,3=cx,10=A,11=B,12=C,13=switch,14=retry,15=newA,16=newB,17=
 idle=$(once)
 [[ $(grep -o '"transactions":0' <<<"$idle" | wc -l) == 6 ]]
 echo 'PASS: resumed generation 2, verified in-flight write, six pgactive paths, idle replay and stable business identities'
+if $damage; then check_replacement_history; fi
 if $lab; then
     echo "$report"
     for p in 17401 17402 17403; do

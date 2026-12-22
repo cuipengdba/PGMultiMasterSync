@@ -9,7 +9,7 @@
 | T01 原库回归 | [托管组三机停库](acceptance/managed-t01.md) | A、B 各写 5,000 行并更新、删除。C 原目录重启后无须重新登记，三端摘要一致 |
 | T02 WAL 清理 | [三机组合故障](acceptance/compound.md) | 确认槽实际丢失。逐项保留 C 离线新增、更新、删除及业务身份，检查双向补传与六向切回 |
 | T03 历史缺口 | [归档](acceptance/archive.md)、[共同基线](acceptance/baseline.md)、[三机恢复](acceptance/repair.md) | 核对原始回执。无归档时验证基线，有删除证据才重放删除 |
-| T04 自动维护中断 | [三机后台恢复](acceptance/daemon.md) | 补验受损传输目录和旧实例回归。任务续跑只能有一个有效代次 |
+| T04 自动维护中断 | [三机后台恢复](acceptance/daemon.md)、[容器候选实例坏页](acceptance/managed-damage.md) | 在三机复验受损传输目录和旧实例回归。任务续跑只能有一个有效代次 |
 | T05 主动退役与原因未知 | [容器成员演练](acceptance/membership.md) | 三机分别验证退役、无原因移出、克隆身份。拒绝旧成员投递且不自动撤销退役 |
 | T06 离线迁移 | [三机加列、改名和扩宽](acceptance/migrations.md) | 核对列标识、旧版写入和新列值，另验同名重建 |
 | T07 无损转换失败 | [列隔离](acceptance/isolation.md)、[影子值](acceptance/shadow.md) | 删列、缩窄、缺值、未知分支均可取回原值。无关表可写，修订后整笔续跑 |
