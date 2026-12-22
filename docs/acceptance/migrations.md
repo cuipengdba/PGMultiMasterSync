@@ -1,6 +1,6 @@
 # T06 开发版验证记录
 
-[迁移用法](../MIGRATIONS.md) · [回归脚本](../../tests/migrations.sh) · [English](../en/MIGRATIONS.md)
+[迁移用法](../MIGRATIONS.md) · [开发版 CI](https://github.com/cuipengdba/PGMultiMasterSync/actions/runs/50956236034) · [回归脚本](../../tests/migrations.sh) · [English](../en/MIGRATIONS.md)
 
 2026-12-22 在三台隔离的 Ubuntu 24.04 虚拟机上运行 PostgreSQL 18.7，每台有独立数据库实例、数据盘文件和系统标识。使用直传，合成数据包括一张普通主键表和一张复合主键表。同日另在断网容器中创建三个独立 PostgreSQL 实例，执行真实停库和重启。
 
@@ -30,9 +30,23 @@
 | 结构、事务、行版本、回执摘要 | 三端分别一致 |
 | 所有事务包按来源和批次排序后的摘要 | `9c81a18534cb837808d95b5b96244cd673178294021aa0a4eb34a99a309f7f60` |
 
+## 托管传输与旧包修复
+
+02:42:41 至 02:43:56 UTC 使用相同程序，在断网容器内分别启动三个 PostgreSQL 18.7 业务实例和三个 pgactive 2.1.10 传输实例，开启本地归档。[托管脚本](../../tests/managed.sh)的 `ddl` 场景只允许在此类容器内运行。使用与[传输实验](../../deploy/pgactive/README.md)兼容的本地扩展包复现。
+
+```bash
+make managed-test PGMMS_SCENARIO=ddl PGACTIVE_BUNDLE=/path/to/pgactive-lab-linux-amd64.tar.gz
+```
+
+1. C 在停库前修改原列，保留未封包事务。A 把原列改名，然后新增同名列并在同一行写入新值。C 停库期间，B 追到第 1 版并看到新值。
+2. C 重启后仍为版本 0。下一轮有数据的三个方向都通过 pgactive 投递。三个库保留 C 对原列的修改和 A 对新列的修改。三端分别新增一行后，六个方向都走 pgactive，归档目录含 8 个不同的事务包。
+3. 从 B 移除 C 的一份旧版包体，保留回执和归档。状态检查报错。控制器下一轮从归档恢复 1 包，六个方向新增投递均为 0。每端 7 行、8 包，结构、业务行、事务和行版本摘要相同。组和节点身份保持不变，仍为第 1 代传输组。
+
+脚本退出 0。此场景没有在三台独立主机上叠加 WAL 清理或跨代重建。
+
 ## 复现与范围
 
 - 使用 `make test integration`。断网容器测试另外验证 C 停库重启、第 4 个空库跟随快照入组、改动历史记录或删除末条记录时停止同步。第 4 个库只用于快照验证。
 - 虚拟机分两段执行，均退出 0。第一段脚本 SHA-256 为 `a226468d269fdf366e0f5590f0e6498b9d86c202a663bba0ad7f832abd5adb03`。追加重连测试后核对前缀一致，完整脚本 SHA-256 为 `4178edb814b00c072db1868b9f4f0ccf55b2cd603ba61d0eafe16889f8cea4f5`。容器从 v0.6.0 开始完整执行该脚本，退出 0。
-- Linux amd64 开发版程序 SHA-256 为 `0da34793bf8a7bc6b72cc1bca7ab370cad19df8176133b5ca6a72fcba1be7333`。旧版程序为 [v0.6.0](v0.6.0.md)。二者都未签名。
-- 此次覆盖受控改名、加列和扩宽。未知分支隔离、影子列、强约束、托管传输下的结构迁移和连续 72 小时仍需验证。
+- [开发提交](https://github.com/cuipengdba/PGMultiMasterSync/commit/ba596891438a570c20ab233e38f9120654f0641d)的 Linux amd64 程序 SHA-256 为 `0da34793bf8a7bc6b72cc1bca7ab370cad19df8176133b5ca6a72fcba1be7333`。旧版程序为 [v0.6.0](v0.6.0.md)。二者都未签名。
+- 此次覆盖受控改名、加列和扩宽。未知分支隔离、影子列、强约束、跨机托管传输下的结构迁移和连续 72 小时仍需验证。

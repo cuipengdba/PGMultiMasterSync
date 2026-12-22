@@ -20,6 +20,10 @@ A successful receipt confirms the local transaction on A. Repeating the same fil
 
 On reconnect, C seals its pending writes and applies the entire missing sequence in a single local transaction. Original packets remain intact. Column IDs carry old values through renames and keep a new column with the old name separate. Check the revision, receipts and conflicts on every member. A same-column edit may need [manual resolution](SYNC.md).
 
+## Verification
+
+Three isolated Linux VMs upgraded from v0.6.0, reconciled four revisions and finished with ten packets and ten matching receipts per member. A separate networkless container ran three PostgreSQL business clusters and three pgactive relays. After a stopped member returned, its old edit and the new same-name field both survived. The controller restored a missing legacy packet using its archive and receipt without another delivery. Reproduce the relay test with `make managed-test PGMMS_SCENARIO=ddl PGACTIVE_BUNDLE=/path/to/pgactive-lab-linux-amd64.tar.gz` and a compatible local build.
+
 ## Limits
 
 Use one to 32 semicolon-separated `ALTER TABLE schema.table` statements per file, at most 64 KiB. Use simple unquoted ASCII identifiers. Comments, expressions and client commands are rejected. The filename stem starts with a letter or digit and accepts letters, digits, underscores and hyphens up to 63 characters, followed by `.sql`.

@@ -8,11 +8,11 @@ export LC_ALL=C TZ=UTC PGCONNECT_TIMEOUT=5 PGMMS_PEERS=@a,@b,@c
 manager=$(cd "$(dirname "$0")/../deploy/pgactive" && pwd -P)/managed.sh
 test_dir=$(cd "$(dirname "$0")" && pwd -P)
 scenario=${PGMMS_SCENARIO:-wal}
-[[ $scenario =~ ^(wal|retire|unknown)$ ]]
+[[ $scenario =~ ^(wal|retire|unknown|ddl)$ ]]
 lab=false
 resume=false
 if [[ ${1:-} == --lab ]]; then
-    [[ $EUID != 0 && ${CASE_DATABASE:-} =~ ^pgmms_recovery_[a-z0-9]{1,16}$ ]]
+    [[ $scenario != ddl && $EUID != 0 && ${CASE_DATABASE:-} =~ ^pgmms_recovery_[a-z0-9]{1,16}$ ]]
     [[ -O . && $(stat -c %a .) == 700 && ${PGMMS:-} == /* && -x $PGMMS ]]
     [[ ${PGSERVICEFILE:-} == /* && -r $PGSERVICEFILE && ${PGPASSFILE:-} == /* && -r $PGPASSFILE ]]
     [[ -z ${PGHOSTADDR:-} && -z ${PGSERVICE:-} && -z ${PGDATA:-} ]]
@@ -162,6 +162,52 @@ if [[ -n ${PGMMS_BASELINE:-} ]]; then
     [[ $(cat "$base/state") == 'pgmms-v1 active 1' && ! -e $base/g2 ]]
     assert_same '1=a,2=b,3=c,4=remove'
     echo 'PASS: v0.5.0 managed upgrade and repeated bind preserved all identities, packets and generation'
+fi
+if [[ $scenario == ddl ]]; then
+    # C keeps an unsealed edit in the old format. Only this disposable
+    # container may stop the business cluster and remove a received packet.
+    sql c "UPDATE items SET note='from-c' WHERE id=1"
+    stop c
+    printf '%s\n' 'ALTER TABLE public.items RENAME COLUMN note TO label;' \
+        'ALTER TABLE public.items ADD COLUMN note text;' >001.sql
+    "$PGMMS" migrate --db @a 001.sql
+    sql a "UPDATE items SET note='from-a' WHERE id=1"
+    reject once
+    [[ $(sql b "SELECT label='a' AND note='from-a' FROM items WHERE id=1") == t ]]
+    [[ $(sql b 'SELECT ddl_revision FROM pgmms.mesh') == 1 ]]
+    start c
+    [[ $(sql c 'SELECT ddl_revision FROM pgmms.mesh') == 0 ]]
+    report=$(once)
+    [[ $(grep -o '"path":"pgactive"' <<<"$report" | wc -l) == 3 ]]
+    for n in a b c; do
+        [[ $(sql "$n" "SELECT label='from-c' AND note='from-a' FROM items WHERE id=1") == t ]]
+        [[ $(sql "$n" "SELECT ddl_revision=1 AND pgmms.ledger_ok() FROM pgmms.mesh") == t ]]
+    done
+    echo 'PASS: managed reconnect merged a pre-stop edit and a new same-name column through pgactive'
+    for n in a b c; do sql "$n" "INSERT INTO items(id,label) VALUES(ascii('$n'),'$n')"; done
+    report=$(once)
+    [[ $(grep -o '"path":"pgactive"' <<<"$report" | wc -l) == 6 ]]
+    [[ $(find vault -name '*.pgmms' | wc -l) == 8 ]]
+    # Remove the body of C's old-format UPDATE from B after migration.
+    [[ $(sql b "DELETE FROM pgmms.packets WHERE batch=2 AND origin=(SELECT member_id
+        FROM pgmms.members WHERE label='C') AND body->'events'->0->>'revision'='0' RETURNING 1") == 1 ]]
+    reject "$PGMMS" status --db @b
+    report=$(once)
+    [[ $(grep -o '"restored":1' <<<"$report" | wc -l) == 1 ]]
+    [[ $(grep -o '"transactions":0' <<<"$report" | wc -l) == 6 ]]
+    ref=''
+    for n in a b c; do
+        "$PGMMS" status --db "@$n" >/dev/null
+        stamp=$(sql "$n" "SELECT pgmms.sync_digest(),pgmms.digest(jsonb_agg(to_jsonb(i) ORDER BY id)),
+            (SELECT pgmms.digest(jsonb_agg(to_jsonb(p) ORDER BY origin,batch)) FROM pgmms.packets p),
+            (SELECT pgmms.digest(jsonb_agg(to_jsonb(v) ORDER BY entity_id,row_key)) FROM pgmms.versions v)
+            FROM items i HAVING count(*)=7 AND (SELECT count(*) FROM pgmms.packets)=8")
+        [[ -n $stamp && ( -z $ref || $ref == "$stamp" ) ]]
+        ref=$stamp
+    done
+    [[ $(business) == "$identity" && $(cat "$base/state") == 'pgmms-v1 active 1' ]]
+    echo 'PASS: six pgactive paths after migration, archived legacy packet restored without replay'
+    exit 0
 fi
 if [[ $scenario != wal ]]; then
     source "$test_dir/membership.sh"
