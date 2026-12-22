@@ -4,6 +4,8 @@
 
 ## 托管模式
 
+已有 v0.8.0 组可参考[受管组升级和回退](../../docs/UPGRADE.md)。[三台虚拟机演练](../../docs/acceptance/upgrade.md)覆盖归档路径不可用时的失败、旧版补传和再次升级。
+
 已有 v0.5.0 组需要先[重新登记并绑定原控制器](../../docs/MEMBERSHIP.md#从-v050-升级)。部署账号须能调用 `pg_control_system()`。保留发布包的完整目录，`managed.sh` 会加载同目录的 `membership.sh` 和 `maintenance.sh`。独立传输实例启动与关闭分别最多等待 240 秒，超时仍报告失败。
 
 已有 v0.4.0 组请先[升级并安装回执表](../../docs/ARCHIVE.md#从-v040-升级)。需要归档时，将 `PGMMS_ARCHIVE` 设为控制账号独占的 0700 目录，放在传输目录之外。控制器会将这个设置传给直传和 pgactive 同步进程。已知缺包无法从归档恢复时，控制器不会切换到新一代。见[WAL 清理与缺包同时发生的试验](../../docs/acceptance/archive.md)。

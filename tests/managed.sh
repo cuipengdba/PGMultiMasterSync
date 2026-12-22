@@ -15,7 +15,7 @@ if [[ $scenario == daemon ]];then
     scenario=compound
     source "$test_dir/daemon.sh"
 fi
-[[ $scenario =~ ^(wal|retire|unknown|ddl|compound)$ ]]
+[[ $scenario =~ ^(wal|retire|unknown|ddl|compound|upgrade)$ ]]
 lab=false
 resume=false
 if [[ ${1:-} == --lab ]]; then
@@ -43,6 +43,23 @@ else
 fi
 cd "$root"
 export PGMMS=${PGMMS:-/opt/pgmms}
+if [[ $scenario == upgrade ]]; then
+    [[ $resume == false && -z ${PGMMS_BASELINE:-} ]]
+    package=${PGMMS_PREVIOUS_ARCHIVE:-/input/v080.tgz}
+    [[ $package == /* && -f $package && ! -L $package ]]
+    [[ $(sha256sum "$package" |cut -d' ' -f1) == e7fd78f5d3118bd843ee22fd4ce00d61c81491ae6d4ffc96c8c589a553295df9 ]]
+    prior=$root/v080
+    mkdir -m700 "$prior"
+    tar -xzf "$package" -C "$prior"
+    candidate=$PGMMS
+    candidate_version=$("$PGMMS" version)
+    candidate_version=${candidate_version#pgmms }
+    candidate_manager=$manager
+    PGMMS=$prior/pgmms
+    manager=$prior/deploy/pgactive/managed.sh
+    [[ $("$PGMMS" version) == 'pgmms 0.8.0' && $candidate_version != 0.8.0 ]]
+    echo "upgrading from 0.8.0 to $candidate_version"
+fi
 if [[ -n ${PGMMS_BASELINE:-} ]]; then
     [[ $lab == false && $PGMMS_BASELINE == /tmp/v050 ]]
     candidate=$PGMMS
@@ -153,6 +170,10 @@ assert_same '1=a,2=b,3=c,4=remove'
 [[ $(find vault -name '*.pgmms' |wc -l) == 3 ]]
 [[ $(grep -o '"archived":1' <<<"$report" |wc -l) == 6 ]]
 echo 'PASS: protected business directories, exclusive controller, pinned services and six directions'
+if [[ $scenario == upgrade ]]; then
+    source "$test_dir/managed-upgrade.sh"
+    exit 0
+fi
 if [[ -n ${PGMMS_BASELINE:-} ]]; then
     PGMMS=$candidate
     manager=$candidate_manager

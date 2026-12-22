@@ -40,18 +40,21 @@ package:
 	bash scripts/package.sh
 
 
-.PHONY: relay-test managed-test native-test membership-test timeout-test timeout-reference
+.PHONY: relay-test managed-test managed-upgrade-test native-test membership-test timeout-test timeout-reference
 membership-test:
 	$(MAKE) managed-test PGMMS_SCENARIO=unknown
 	$(MAKE) managed-test PGMMS_SCENARIO=retire
 
 PGMMS_SCENARIO ?= wal
-relay-test managed-test native-test timeout-test timeout-reference:
+managed-upgrade-test: override PGMMS_SCENARIO = upgrade
+managed-upgrade-test: PGMMS_UPGRADE_INPUT = --mount "type=bind,source=$(abspath $(PREVIOUS_PACKAGE)),target=/input/v080.tgz,readonly"
+relay-test managed-test managed-upgrade-test native-test timeout-test timeout-reference:
+	$(if $(filter managed-upgrade-test,$@),test -n "$(PREVIOUS_PACKAGE)" && test -f "$(PREVIOUS_PACKAGE)")
 	test -n "$(PGACTIVE_BUNDLE)" && test -f "$(PGACTIVE_BUNDLE)"
 	mkdir -p bin
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms-linux-amd64 ./cmd/pgmms
 	docker run --rm --platform linux/amd64 --network none --shm-size=256m \
-	  --env PGMMS_SCENARIO=$(PGMMS_SCENARIO) \
+	  --env PGMMS_SCENARIO=$(PGMMS_SCENARIO) $(if $(filter managed-upgrade-test,$@),$(PGMMS_UPGRADE_INPUT)) \
 	  --tmpfs /tmp:rw,exec,size=2800m,mode=1777 \
 	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-linux-amd64,target=/opt/pgmms,readonly" \
 	  --mount "type=bind,source=$(abspath $(PGACTIVE_BUNDLE)),target=/input/pgactive.tgz,readonly" \
