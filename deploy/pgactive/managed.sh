@@ -129,12 +129,17 @@ checkpoint(){
 }
 
 start_node(){
-    local n=$1 d=$group/$1 id
-    [[ ! -e $d.retired ]] || fail 'retired generation'
+    local n=$1 d=$group/$1 id stage method=${PGMMS_INITDB_SYNC_METHOD-fsync}
+    [[ ! -e $d.retired && ! -L $d.retired ]] || fail 'retired generation'
+    [[ ! -L $d && ! -L $d.pgid && ! -L $d.install ]] || fail 'unsafe transport path'
     if [[ ! -e $d ]]; then
         [[ $phase == building && ! -e $d.pgid ]] || fail 'missing transport history'
-        local_pg initdb --no-locale -E UTF8 --auth-local=peer --auth-host=reject -D "$d" >/dev/null
-        cat >>"$d/postgresql.conf" <<EOF
+        [[ $method == fsync || $method == syncfs ]] || fail 'invalid initdb sync method'
+        # Never hand an incomplete PGDATA to start_node or stop_group. Leave
+        # interrupted staging directories for inspection, never start them.
+        stage=$(mktemp -d "$d.init.XXXXXXXX")
+        local_pg initdb --sync-method="$method" --no-locale -E UTF8 --auth-local=peer --auth-host=reject -D "$stage" >/dev/null
+        cat >>"$stage/postgresql.conf" <<EOF
 listen_addresses=''
 port=${port[$n]}
 unix_socket_directories='$group'
@@ -151,9 +156,25 @@ max_slot_wal_keep_size='256MB'
 shared_preload_libraries='pgactive'
 output_plugin_libraries='pgactive,pgoutput'
 EOF
-        sync "$d/postgresql.conf"
+        sync "$stage/postgresql.conf"
+        id=$(local_pg pg_controldata "$stage" | awk '/^Database system identifier:/{print $NF}')
+        [[ $id =~ ^[0-9]+$ ]] || fail 'invalid staged identity'
+        save "$d.install" "$id"
+        mv -Tn "$stage" "$d"
+        [[ ! -e $stage ]] || fail 'transport target exists'
+        sync "$group"
+    fi
+    # An interrupted rename may leave a complete directory without its final
+    # pin. Only the private pre-rename record can authorize this step.
+    if [[ $phase == building && -e $d.install ]]; then
+        private_file "$d.install" && owned "$d" && [[ ! -e $d/postmaster.pid && ! -e $d/postmaster.opts ]] ||
+            fail 'unexpected transport installation'
         id=$(local_pg pg_controldata "$d" | awk '/^Database system identifier:/{print $NF}')
-        save "$d.pgid" "$id"
+        [[ $id =~ ^[0-9]+$ && $id == "$(cat "$d.install")" ]] || fail 'staged identity mismatch'
+        if [[ ! -e $d.pgid ]]; then save "$d.pgid" "$id"; fi
+        verify_dir "$d"
+        unlink "$d.install"
+        sync "$group"
     fi
     verify_dir "$d"
     if ! local_pg pg_ctl -D "$d" status >/dev/null; then

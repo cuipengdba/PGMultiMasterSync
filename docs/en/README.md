@@ -49,6 +49,8 @@ The [three-VM record](../acceptance/membership.md) includes two failed startup a
 
 ## Archive and recovery checks
 
+The v0.9 development build adds [archive disk monitoring](ARCHIVE.md#archive-disk-monitoring-and-protection). The [three-VM report](../acceptance/compound.md) covers old-schema writes, loss of relay WAL and automatic removal during maintenance. After a readiness timeout the same controller was invoked again with all three existing relay identities. Unattended recovery still needs a separate run.
+
 The [v0.8.0 release checks](../acceptance/v0.8.0.md) include both CI builds, the three-VM exercise and a replay using the anonymously downloaded Linux package.
 
 The [v0.8.0 preview](ARCHIVE.md#recovery-from-a-peer) restored missing packet bodies from a peer and kept local conflict decisions intact. Three independent Linux guests finished with 43 matching packets and 43 receipts each. When packet copies and source events are absent, [recovery from an agreed baseline](RECOVERY.md) can reproduce ordinary transactions that match intact receipts. See the [three-guest test](../acceptance/repair.md).

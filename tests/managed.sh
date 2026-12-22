@@ -392,7 +392,11 @@ cp intent "$base/g1/maintenance"
 echo "PASS: lost detach acknowledgement task=$task, k and receipt persisted, wrong generation and destination refused"
 cat >fault/initdb <<'SH'
 #!/usr/bin/env bash
-if [[ $* == *'/g2/tb'* ]]; then exit 79; fi
+if [[ $* == *'/g2/tb.init.'* ]]; then
+    [[ ${!#} == */g2/tb.init.???????? && -O ${!#} ]] || exit 1
+    printf '18\n' >"${!#}/PG_VERSION"
+    exit 79
+fi
 export PATH=${PATH#*:}
 exec initdb "$@"
 SH
@@ -401,6 +405,7 @@ rc=0
 PATH="$root/fault:$PATH" once >interrupted.log || rc=$?
 cat interrupted.log
 [[ $rc == 79 && $(cat "$base/state") == 'pgmms-v1 building 2' ]]
+[[ ! -e $base/g2/tb && ! -e $base/g2/tb.pgid && $(cat "$base"/g2/tb.init.*/PG_VERSION) == 18 ]]
 [[ $(cut -d' ' -f2 "$base/g1/maintenance") == "$task" ]]
 [[ $(cat "$base/g1/confirmed") == "$(sha256sum intent|cut -d' ' -f1)" ]]
 old_candidate=$(cat "$base/g2/ta.pgid")
@@ -412,6 +417,29 @@ start "$base/g1/ta"
 reject relay 1 17401 'SELECT 1'
 stop "$base/g1/ta"
 echo 'PASS: WAL loss, direct catch-up, old socket rejected and partial replacement preserved'
+
+# Simulate interruption after publication, before saving the final pin.
+mv -T fault/initdb fault/failed-initdb
+cat >fault/mv <<'SH'
+#!/usr/bin/env bash
+export PATH=${PATH#*:}
+if [[ $* == *'/g2/tb.init.'* && ${!#} == */g2/tb ]]; then
+    mv "$@" || exit 1
+    exit 80
+fi
+exec mv "$@"
+SH
+chmod 700 fault/mv
+rc=0
+PATH="$root/fault:$PATH" once >published.log || rc=$?
+[[ $rc == 80 && $(cat "$base/state") == 'pgmms-v1 building 2' ]]
+[[ -e $base/g2/tb/PG_VERSION && ! -e $base/g2/tb.pgid && ! -e $base/g2/tb/postmaster.pid ]]
+pending_id=$(cat "$base/g2/tb.install")
+[[ $pending_id =~ ^[0-9]+$ ]]
+printf '0\n' >"$base/g2/tb.install"
+reject once
+[[ ! -e $base/g2/tb.pgid && ! -e $base/g2/tb/postmaster.pid ]]
+printf '%s\n' "$pending_id" >"$base/g2/tb.install"
 
 # A new transaction during the cutover must be delivered by the replacement.
 export REAL_BIN=$PGMMS
@@ -430,6 +458,8 @@ echo "$report"
 [[ $(grep -o '"path":"pgactive"' <<<"$report" | wc -l) == 2 ]]
 [[ $(cat "$base/state") == 'pgmms-v1 active 2' && ! -e $base/g3 ]]
 [[ $(cat "$base/g2/ta.pgid") == "$old_candidate" ]]
+[[ $(cat "$base/g2/tb.pgid") == "$pending_id" && ! -e $base/g2/tb.install ]]
+echo 'PASS: partial initdb isolated, incorrect pin rejected and published candidate resumed without replacement'
 PGMMS_CONTROL="$(cut -d' ' -f1 "$base/control")/1" reject "$PGMMS" sync --db @a --peer @c
 for n in a b c; do [[ $(sql "$n" 'SELECT generation FROM pgmms.controller') == 2 ]]; done
 for n in ta tb tc; do [[ $(cat "$base/g1/$n.pgid") != "$(cat "$base/g2/$n.pgid")" ]]; done

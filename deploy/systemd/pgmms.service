@@ -18,6 +18,8 @@ RestartSec=5
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
+# Optional archive. Do not create a replacement when its volume is absent.
+ReadWritePaths=-/var/lib/pgmms/archive
 ProtectHome=true
 UMask=0077
 

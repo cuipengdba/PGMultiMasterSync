@@ -11,4 +11,15 @@ sudo systemctl enable --now pgmms
 sudo journalctl -u pgmms -n 20
 ```
 
+### 启用可选归档
+
+v0.9 开发版的直传服务样例保留 `ProtectSystem=strict`，为 `/var/lib/pgmms/archive` 指定可写例外。参见 [systemd 目录权限](https://man7.org/linux/man-pages/man5/systemd.exec.5.html)。新建组可以在确认归档磁盘已经挂载后，创建一个属于服务账号的私有目录。
+
+```bash
+sudo install -d -m 0700 -o pgmms -g pgmms /var/lib/pgmms/archive
+sudo -u pgmms /usr/local/bin/pgmms archive --space --dir /var/lib/pgmms/archive
+```
+
+在 `/etc/pgmms/pgmms.env` 中单独加入一行 `PGMMS_ARCHIVE=/var/lib/pgmms/archive`，重启服务。使用其他目录时，需同步修改 unit 中的 `ReadWritePaths` 并重新加载。目录不存在时服务不会创建空归档。已有组先按[归档说明](../docs/ARCHIVE.md)补存历史，保留原文件。直传和[托管模式](pgactive/README.md)只能运行一个。
+
 停止服务会暂停传输，业务写入仍记录本地日志。监控日志占用并妥善保护服务账号对各库的访问权限。

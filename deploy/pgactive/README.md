@@ -20,6 +20,12 @@ bash deploy/pgactive/managed.sh run /var/lib/pgmms/relay
 
 父目录应归专用账号所有。首次运行时，最后一级目录须不存在或是权限为 0700 的空目录。不要使用符号链接。控制器锁定目录，核对业务 UUID 和顺序，再通过直传完成成员介绍。实例私有目录、传输库和探针均由脚本创建，后续每轮结束后等待 10 秒。`once` 执行一轮并保留传输进程，`stop` 只关闭本目录托管的实例。常驻模式请向控制进程发送 TERM 并等待退出。
 
+### 创建传输实例
+
+v0.9 开发版先在本代的私有临时目录执行 `initdb`。完成配置和同步后，控制器记录实例编号，原子改名并再次比对编号，然后才启动该实例。进程在初始化期间退出时，重试会使用新的临时目录。控制器不会启动或自动删除未完成的目录。若改名后中断，控制器必须核对事先保存的编号和未启动状态才能继续。缺少证明或编号不一致时停止，保留现场。
+
+默认使用 PostgreSQL 的 `fsync` 初始化选项。Linux 专用测试卷上如果逐文件同步耗时过长，可以在启动托管进程前设置 `PGMMS_INITDB_SYNC_METHOD=syncfs`。此选项只影响新建传输实例。它会刷新所在文件系统的其他待写数据，共享卷上可能更慢。Linux 5.8 以前的内核可能无法把写入错误报告给 PostgreSQL。请先阅读 [PostgreSQL 18 初始化选项](https://www.postgresql.org/docs/18/app-initdb.html)和[文件系统同步注意事项](https://www.postgresql.org/docs/18/runtime-config-error-handling.html)。不要关闭同步来加快初始化。
+
 ### 识别与恢复
 
 - `state` 中的 `active N` 表示第 N 代已通过双向探针和业务核对。`building N` 表示正在构建。不要编辑状态、成员、槽或 LSN。

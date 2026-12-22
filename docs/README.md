@@ -4,6 +4,7 @@
 
 | 我想做什么 | 文档 |
 |---|---|
+| 传输故障、空间告警与恢复 | [三台虚拟机组合故障](acceptance/compound.md) · [归档盘与崩溃演练](acceptance/pressure.md) |
 | 双向同步、冲突与追赶 | [同步实验](SYNC.md) · [直传协议](protocol.md) |
 | 节点离线时加列、改名或扩宽 | [v0.7 离线迁移与预演](MIGRATIONS.md) · [三端验证](acceptance/migrations.md) |
 | 处理成员异常、重入、退役和 v0.6 升级 | [托管节点重入与退役](MEMBERSHIP.md) |
