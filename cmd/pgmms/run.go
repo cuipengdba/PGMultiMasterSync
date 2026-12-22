@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,6 +34,7 @@ func peers(s string) ([]string, bool) {
 }
 
 type linkReport struct {
+	RetryAfterMS  int64      `json:"retry_after_ms,omitempty"`
 	BaselineRetry bool       `json:"baseline_retry,omitempty"`
 	Left          string     `json:"left"`
 	Right         string     `json:"right"`
@@ -42,15 +44,48 @@ type linkReport struct {
 	Result        *db.Result `json:"result,omitempty"`
 }
 
+type reconnect struct {
+	limit time.Duration
+	after time.Time
+}
+
+type retrySchedule map[[2]string]reconnect
+
+// Defer only the affected pair. The next ordinary poll after the deadline
+// attempts the connection again. A one-shot run has no persistent schedule.
+func (s retrySchedule) record(key [2]string, reason string) {
+	if s == nil {
+		return
+	}
+	if reason != "connection" {
+		delete(s, key)
+		return
+	}
+	limit := min(time.Minute, max(2*time.Second, 2*s[key].limit))
+	delay := limit/2 + rand.N(limit/2)
+	s[key] = reconnect{limit, time.Now().Add(delay)}
+}
+
 // A failed pair cannot stop reconciliation between the other live members.
 // Run the founder first so existing peers can learn about new admissions.
-func round(ctx context.Context, endpoints []string, sync pairSync) ([]linkReport, bool) {
+func round(ctx context.Context, endpoints []string, sync pairSync, schedule retrySchedule) ([]linkReport, bool) {
 	var report []linkReport
 	ok := true
 	for i, left := range endpoints {
 		for _, right := range endpoints[i+1:] {
 			if ctx.Err() != nil {
 				return report, false
+			}
+			key := [2]string{left, right}
+			if pending, exists := schedule[key]; exists {
+				if remaining := time.Until(pending.after); remaining > 0 {
+					report = append(report, linkReport{
+						Left: left, Right: right, State: "retry", Reason: "connection",
+						RetryAfterMS: (remaining + time.Millisecond - 1).Milliseconds(),
+					})
+					ok = false
+					continue
+				}
 			}
 			c, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			start := time.Now()
@@ -69,6 +104,7 @@ func round(ctx context.Context, endpoints []string, sync pairSync) ([]linkReport
 					ok = false
 				}
 			}
+			schedule.record(key, item.Reason)
 			report = append(report, item)
 		}
 	}
@@ -104,7 +140,7 @@ func repairRound(ctx context.Context, peers []string, id string, reports []linkR
 	ok := true
 	for i, r := range reports {
 		if needs(r) {
-			retry, success := round(ctx, []string{r.Left, r.Right}, syncPair)
+			retry, success := round(ctx, []string{r.Left, r.Right}, syncPair, nil)
 			if !success {
 				ok = false
 			}
@@ -169,8 +205,12 @@ func supervise(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			return db.SyncVia(ctx, a, b, db.RelayPair{Sender: connections[a], Receiver: connections[b]})
 		}
 	}
+	var schedule retrySchedule
+	if !*once {
+		schedule = make(retrySchedule)
+	}
 	for {
-		report, ok := round(ctx, names, syncPair)
+		report, ok := round(ctx, names, syncPair, schedule)
 		if !ok && *base != "" && ctx.Err() == nil {
 			ok = repairRound(ctx, names, *base, report, syncPair, stderr)
 		}

@@ -158,7 +158,12 @@ check b 'SELECT count(*)=3 FROM pgmms.members'
 pg_ctl -D c -m fast -w stop >/dev/null
 sql a -c "INSERT INTO items SELECT i,'origin a',1 FROM generate_series(10000,14999) i"
 sql b -c "INSERT INTO items SELECT i,'origin b',2 FROM generate_series(15000,19999) i"
-reject "$bin" run --peers @a,@b,@c --once
+rc=0
+"$bin" run --peers @a,@b,@c --once >offline.json 2>offline.err || rc=$?
+[[ $rc == 1 && ! -s offline.err ]]
+[[ $(grep -o '"reason":"connection"' offline.json | wc -l) == 2 ]]
+if grep -Fq -e "$root" -e 'retry_after_ms' offline.json; then exit 1; fi
+echo 'PASS: one-shot run reports two connection failures without local paths or deferral'
 check a 'SELECT count(*)=10000 FROM items WHERE id>=10000'
 "$bin" run --peers @a,@b,@c --interval 1s >run.log 2>&1 &
 worker=$!

@@ -19,9 +19,15 @@ pgmms sync --db demo_a --peer demo_b
 
 Expect two rows on each side and zero new transactions in both directions on the second pass. The one-use token expires after ten minutes. Supply it through a pipe. Bootstrap requires an empty destination. If bootstrap fails after token redemption, preserve both databases and inspect membership before retrying.
 
-Use [libpq services](../../configs/pg_service.conf.example) with verified TLS and protected PGPASSFILE for remote nodes. Use `@a`, `@b` and `@c` in place of database names. The founder issues all invitations. Start `pgmms run --peers @a,@b,@c` with the founder first. The worker retries a failed pair after the round while the remaining pairs continue. Use `--once` for a single pass.
+Use [libpq services](../../configs/pg_service.conf.example) with verified TLS and protected PGPASSFILE for remote nodes. Use `@a`, `@b` and `@c` in place of database names. The founder issues all invitations. Start `pgmms run --peers @a,@b,@c` with the founder first. The worker keeps polling other pairs when a connection fails. Use `--once` for a single pass.
 
 ## Retry and verification
+
+In the v0.9 development build, a continuous `pgmms run` tracks connection failures separately for each pair. A [noninteractive psql connection failure](https://www.postgresql.org/docs/18/app-psql.html#APP-PSQL-EXIT-STATUS) returns `state=retry` and `reason=connection`. Check credentials and service settings as well as reachability. Configure `connect_timeout` per service to limit the time spent waiting for a connection.
+
+The randomized delay starts at 1–2 seconds and doubles up to 30–60 seconds. A skipped pair reports the remaining delay in `retry_after_ms`. It reconnects on its next scheduled poll after that delay. Other pairs and `--interval` also affect the time between attempts. A successful connection or another error resets the delay. One-shot calls, including the managed controller's `--once` calls, keep no retry state across runs.
+
+In the [three-VM network test](../acceptance/network.md), A and B synchronized during a 25-second interruption to C. C kept accepting local writes. Within 15 seconds of the first successful probe, all three databases had 601 matching rows and 33 applied transactions. Three subsequent writes also converged. This test covered one direct worker and up to eight simultaneous status clients.
 
 For managed transport, invite C from A using the same pipeline as for B and change the target service and node label. Run one pass of direct sync to introduce peers. Then start the [managed controller](README.md#transport-tests) as the only polling process.
 

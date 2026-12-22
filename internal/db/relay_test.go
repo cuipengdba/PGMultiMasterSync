@@ -111,6 +111,9 @@ func TestRelayFailureBoundaries(t *testing.T) {
 	if data, path, err = readTimeout(ctx, []byte("packet")); data != nil || path != "" || !errors.Is(err, context.Canceled) {
 		t.Fatal(path, err)
 	}
+	if RetryReason(errors.Join(errConnection, errors.New("private row contents"))) != "connection" {
+		t.Fatal("missing connection diagnostic")
+	}
 	if RetryReason(errors.New("private row contents")) != "" || RetryReason(errPublishTimeout) != "relay-publish-timeout" || RetryReason(errMismatch) != "relay-mismatch" {
 		t.Fatal("unexpected public reason")
 	}

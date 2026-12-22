@@ -10,6 +10,7 @@ import (
 type RelayPair struct{ Sender, Receiver string }
 
 var (
+	errConnection     = errors.New("database connection failed")
 	errPublishTimeout = errors.New("transport publish acknowledgement timed out")
 	errPublish        = errors.New("transport publisher unavailable or packet rejected")
 	errPull           = errors.New("transport subscriber unavailable")
@@ -19,6 +20,8 @@ var (
 // RetryReason exposes a closed set of diagnostics, never libpq error text.
 func RetryReason(err error) string {
 	switch {
+	case errors.Is(err, errConnection):
+		return "connection"
 	case errors.Is(err, errArchiveSpace):
 		return "archive-space"
 	case errors.Is(err, errArchive):

@@ -122,6 +122,12 @@ SET LOCAL pgmms.client='7';
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		// Noninteractive psql reserves status 2 for a failed connection.
+		// Neither stderr nor the connection parameters belong in a report.
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 2 {
+			return nil, errConnection
+		}
 		return nil, fmt.Errorf("%s on %s failed, check connection, membership, invitation and supported schema", action, database)
 	}
 	data := bytes.TrimSpace(stdout.Bytes())

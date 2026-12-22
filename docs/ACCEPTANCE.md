@@ -12,7 +12,7 @@
 | [v0.6.0](acceptance/v0.6.0.md) | [成员演练](acceptance/membership.md)覆盖 T05 退役中断、旧节点回归、未知原因移除与重复身份。三台虚拟机验证维护重入和六向切回，已验证升级和发布下载 | 非受管列变更可能导致本地状态误报。仍需跨机仲裁、凭据撤销、传输目录损坏及整套正式验收 |
 | [v0.7.0](acceptance/v0.7.0.md) | 三台虚拟机演练离线结构迁移、事务隔离和原值恢复。主分支和标签 CI、托管回归及匿名下载复验通过 | 不兼容变更仅支持预演。仍需验证 T03 共同基线、跨机托管迁移和连续 72 小时运行 |
 | [v0.8.0](acceptance/v0.8.0.md) | [共同基线](acceptance/baseline.md)、同伴与来源事件补包、[三台虚拟机基线恢复](acceptance/repair.md)、中断续跑、并发冲突、托管恢复和匿名下载复验 | 仅覆盖原回执及必要行版本完整的普通事务。断电、磁盘压力、混合故障、升级回退和 72 小时验收仍需完成 |
-| v0.9 开发版 | [T10 组合故障](acceptance/compound.md)与[常驻自动恢复](acceptance/daemon.md) · [T11 归档压力与崩溃恢复](acceptance/pressure.md) · [T12 拒绝原生双写](acceptance/native.md) | 常驻演练通过停止传输实例模拟隔离。仍需验证真实跨机断网、整机断电、重连风暴、托管升级回退和连续 72 小时运行 |
+| v0.9 开发版 | [T10 组合故障](acceptance/compound.md)与[常驻自动恢复](acceptance/daemon.md) · [T11 归档压力与崩溃恢复](acceptance/pressure.md) · [T12 拒绝原生双写](acceptance/native.md) · [跨机断网与自动补传](acceptance/network.md) | 直连演练覆盖单个常驻进程和 8 路并发查询。仍需验证整机断电、多进程重连风暴、托管升级回退和连续 72 小时运行 |
 
 ## 独立来宾与故障实验
 
