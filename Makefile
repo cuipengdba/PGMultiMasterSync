@@ -5,6 +5,7 @@ PG_IMAGE ?= postgres@sha256:a197bcc7150b0a7e35796ef0c110693cba6edd41e92b564cc50b
 build:
 	mkdir -p bin
 	CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms ./cmd/pgmms
+	CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms-monitor ./cmd/pgmms-monitor
 
 test:
 	$(GO) test ./...

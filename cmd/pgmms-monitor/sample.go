@@ -1,0 +1,91 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"io"
+	"os/exec"
+	"strings"
+
+	query "github.com/cuipengdba/PGMultiMasterSync/internal/db/sql"
+)
+
+var errConnection = errors.New("database connection failed")
+
+// MonitorSample contains internal identifiers for comparison only. The monitor
+// projects it onto numbered peers and never serializes the raw status response.
+type MonitorSample struct {
+	OK                                             bool
+	Node                                           string `json:"node_id"`
+	IdentityOK                                     bool   `json:"identity_ok"`
+	HistoryOK                                      bool   `json:"history_ok"`
+	LayoutOK                                       bool   `json:"layout_ok"`
+	MigrationsOK                                   bool   `json:"migrations_ok"`
+	NoDirect                                       bool   `json:"no_direct_pgactive"`
+	State                                          string `json:"local_state"`
+	Generation                                     int64
+	Conflicts, Waiting, Unrepresentable, Events    int64
+	Missing                                        int64 `json:"missing_packets"`
+	SchemaHolds                                    int64 `json:"schema_holds"`
+	ConversionHolds                                int64 `json:"conversion_holds"`
+	Group, Coordinator, Owner, Manifest            string
+	Active                                         map[string]bool
+	Unsealed, OldestSeconds, StorageBytes, Through int64
+	Spans                                          map[string]struct {
+		Count  int64
+		Digest string
+	}
+}
+
+//go:embed monitor.sql
+var monitorSQL []byte
+
+func ReadMonitorSample(ctx context.Context, database string) (MonitorSample, error) {
+	// Splice both SELECTs into the same read-only snapshot. Refuse a changed
+	// transaction boundary rather than accidentally polling in autocommit.
+	status := query.Status
+	body, ok := bytes.CutSuffix(bytes.TrimSpace(status), []byte("COMMIT;"))
+	if !ok || !bytes.HasPrefix(body, []byte("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;")) {
+		return MonitorSample{}, errors.New("unexpected status transaction")
+	}
+	if strings.HasPrefix(database, "@") {
+		database = "service=" + database[1:]
+	}
+	cmd := exec.CommandContext(ctx, "psql", "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", database, "-f", "-")
+	cmd.Stdin = io.MultiReader(bytes.NewReader(body), bytes.NewReader(monitorSQL))
+	// Discard psql diagnostics even on SQL errors. They may include row data.
+	cmd.Stderr = io.Discard
+	data, err := cmd.Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return MonitorSample{}, ctx.Err()
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 2 {
+			return MonitorSample{}, errConnection
+		}
+		return MonitorSample{}, errors.New("monitor query failed")
+	}
+	return decodeMonitor(data)
+}
+
+func decodeMonitor(data []byte) (MonitorSample, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	var sample MonitorSample
+	if dec.Decode(&sample) != nil || dec.Decode(&sample) != nil || dec.Decode(new(any)) != io.EOF ||
+		sample.Node == "" || sample.Group == "" || sample.Coordinator == "" ||
+		sample.Manifest == "" || sample.Active == nil || sample.Spans == nil ||
+		sample.StorageBytes <= 0 || sample.Unsealed < 0 || sample.OldestSeconds < 0 ||
+		sample.Through < 0 {
+		return MonitorSample{}, errors.New("invalid monitoring response")
+	}
+	for _, span := range sample.Spans {
+		if span.Count < 1 || len(span.Digest) != 64 {
+			return MonitorSample{}, errors.New("invalid packet inventory")
+		}
+	}
+	return sample, nil
+}

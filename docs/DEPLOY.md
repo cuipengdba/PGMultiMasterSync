@@ -1,5 +1,7 @@
 # 安装与运维
 
+v0.9 开发包增加 [只读巡检与告警](MONITOR.md)。部署前请核对[兼容范围和容量估算](CAPACITY.md)。
+
 [升级到 v0.8.0](RECOVERY.md)需要更新所有业务库并核对原回执。旧组先停写、同步和备份，再在每个库上以原角色、原节点名及已登记表执行 `init`。v0.5.0 托管组还需先完成[一次性绑定](MEMBERSHIP.md#从-v050-升级)。禁止新旧版本同时收发。
 
 从[仓库发布页](https://github.com/cuipengdba/PGMultiMasterSync/releases)下载同一版本的 Linux amd64 包和 SHA256SUMS，放在单独目录。以测试角色解压。

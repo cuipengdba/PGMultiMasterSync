@@ -1,0 +1,48 @@
+# Example for a dedicated node_exporter scrape job named pgmms.
+groups:
+  - name: pgmms
+    rules:
+      - alert: PGMMSSampleUnavailable
+        expr: |
+          (up{job="pgmms"} == 0)
+          or (up{job="pgmms"} unless on(job,instance) pgmms_sample_timestamp_seconds)
+          or (time() - pgmms_sample_timestamp_seconds > 180)
+          or absent(up{job="pgmms"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PGMultiMasterSync monitoring is missing or stale"
+      - alert: PGMMSPeerUnavailable
+        expr: pgmms_peer_readable == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Cannot read member {{ $labels.peer }}"
+      - alert: PGMMSHistoryMismatch
+        expr: pgmms_direction_state{state=~"history-diverged|history-gap|identity-mismatch"} == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: "Verify member identity and transaction history before resuming writes"
+      - alert: PGMMSArchiveUnavailable
+        expr: pgmms_archive_state{state=~"protected|unavailable"} == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: "Review the archive mount, permissions and free space"
+      - alert: PGMMSSustainedBacklog
+        expr: (pgmms_missing_deliveries > 0) or (pgmms_unsealed_transactions > 0)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Persistent undelivered transactions"
+      - alert: PGMMSCheckFailed
+        expr: pgmms_ok == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Review member alerts, direction states and archive capacity"

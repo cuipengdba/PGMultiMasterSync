@@ -1,0 +1,49 @@
+# Read-only monitoring and alerts
+
+[中文](../MONITOR.md) · [Capacity and limits](CAPACITY.md)
+
+The v0.9 development package adds a separate `pgmms-monitor` binary. Put it next to `pgmms` on PATH. Use the same services and database registration role. Both direct and managed groups are supported. No controller token is needed. The monitor never seals, delivers, resolves, migrates or repairs data.
+
+```bash
+export PGSERVICEFILE=/etc/pgmms/pg_service.conf
+export PGPASSFILE=/etc/pgmms/pgpass
+export PGMMS_PEERS=@a,@b,@c
+pgmms-monitor
+pgmms-monitor --format prometheus
+```
+
+List every active member. The default is `@a,@b,@c`. Use `--peers` to override it with simple database or service names. Set `PGMMS_ARCHIVE` on the controller under the archive owner's account to include filesystem capacity. Without this setting the archive state is `disabled`. Polls use up to four concurrent connections with a shared database deadline of 15 seconds. Override with `--timeout 30s`.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | No alerts in this sample |
+| 1 | Alert or incomplete sample. Keep the report, including readable members |
+| 2 | Invalid arguments. See `pgmms-monitor --help` |
+
+## Read a report
+
+Members are numbered from 1 in configuration order. Keep the order stable. The output omits connection details, database and service names, UUIDs, row values and filesystem paths.
+
+- A member with `readable=false` has no usable sample. Check connectivity, timeout, client installation and role privileges. Treat missing metrics as unknown.
+- `unsealed_transactions` counts distinct committed local transactions awaiting sealing. Age starts at capture time, including any time before commit. `outbox_events` includes retained events and is not a queue depth.
+- `missing_deliveries` counts sealed batches missing at each target. Check `waiting` and `conflicts` separately for received but unapplied packets.
+- For `history-gap` or `history-diverged`, preserve both histories. Review [receipt recovery](RECOVERY.md) and [stale restores](BACKUP.md). For `receiver-ahead` or `identity-mismatch`, resample and check endpoints, group, founder, owner and generation.
+- Review [migrations](MIGRATIONS.md) on a schema mismatch, schema hold or conversion hold. Inspect unresolved cases with `pgmms conflicts --db @a`.
+- Archive usage at 70%, 85% and 95% enters `warning`, `high` and `protected` respectively. All three raise alerts. Restore the mount or permissions for `unavailable`. Preserve the original files.
+
+Each database supplies one read-only repeatable-read snapshot. Independent sampling can briefly show lag or a receiver ahead of its source. At equal positions the monitor compares stored transaction digests. At unequal positions it reports the difference only. Full prefix, packet body and row checks remain separate. Monitor the worker process independently, especially when idle. A nonzero exit never authorizes a rebuild.
+
+## Optional one-minute polling
+
+For Linux systemd with an existing node_exporter, run from the extracted package after configuring the dedicated `pgmms` account. Check the target files first. Give the exporter read access only to the metrics directory and files, never the password file.
+
+```bash
+sudo install -m 0755 pgmms-monitor /usr/local/bin/
+sudo install -D -m 0755 deploy/monitor/collect.sh /usr/local/lib/pgmms/collect.sh
+sudo install -d -m 0750 -o pgmms -g pgmms /var/lib/pgmms/metrics
+sudo install -m 0644 deploy/systemd/pgmms-monitor.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now pgmms-monitor.timer
+```
+
+The collector validates a temporary file before atomically replacing `pgmms.prom`. It publishes alerts even on exit 1, which systemd records as a failure. Invalid samples leave the last file in place. Set [node_exporter's textfile directory](https://github.com/prometheus/node_exporter#textfile-collector) to this path. Adapt the `pgmms` scrape job name and wait times in the [example rules](../../deploy/monitor/alerts.yml), then validate the [alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/) before loading them. Always check for stale or missing samples.

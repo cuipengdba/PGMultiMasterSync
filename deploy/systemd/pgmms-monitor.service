@@ -1,0 +1,20 @@
+[Unit]
+Description=PGMultiMasterSync read-only health sample
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=pgmms
+Group=pgmms
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=PGSERVICEFILE=/etc/pgmms/pg_service.conf
+Environment=PGPASSFILE=/etc/pgmms/pgpass
+EnvironmentFile=-/etc/pgmms/pgmms.env
+ExecStart=/bin/bash /usr/local/lib/pgmms/collect.sh
+TimeoutStartSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/pgmms/metrics
+UMask=0027
