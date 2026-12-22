@@ -41,7 +41,7 @@ psql -X -d pgmms_demo -c \
 
 | 命令 | 行为 |
 |---|---|
-| `pgmms doctor --db shop [--table public.items]` | 只读检查版本、只读状态、内部模式冲突和可选的表类型、列、主键。最终授权与加锁结果由 init 判断 |
+| `pgmms doctor --db shop [--table public.items]` | 只读检查版本、可写状态、内部模式冲突和可选的表类型、列、主键。开发版增加[登记权限检查](DEPLOY.md#登记前检查权限)，最终结果由 init 判断 |
 | `pgmms init --db shop --node A --table public.items` | 原子创建本地节点与一张表的捕获规则。相同参数重复执行返回 `initialized: false`。追加表时沿用同一节点名和部署角色 |
 | `pgmms status --db shop` | 检查本地注册、列结构、主键、触发器、事务回执及缺包数量。远端状态需另行核对 |
 | `pgmms run --peers @a,@b,@c --baseline SHA256` | 用 `PGMMS_ARCHIVE` 目录中的[健康基线](RECOVERY.md)作为普通补包失败后的恢复依据 |

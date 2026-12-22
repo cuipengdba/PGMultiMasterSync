@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.en.md) · [发布包](https://github.com/cuipengdba/PGMultiMasterSync/releases)
 
+## 未发布
+
+- `pgmms doctor` 会在登记前报告创建模式、访问业务模式、锁表或创建触发器所缺的权限。见[登记权限检查](docs/DEPLOY.md#登记前检查权限)。
+
 ## v0.9.0 · 部署与故障恢复预览
 
 - 增加 [只读巡检](docs/MONITOR.md)、分方向积压、冲突与归档容量告警，提供 JSON、Prometheus、systemd 定时采集样例。

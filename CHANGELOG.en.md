@@ -2,6 +2,10 @@
 
 [中文](CHANGELOG.md)
 
+## Unreleased
+
+- `pgmms doctor` now reports missing permissions for schema creation, schema access, table locking and trigger installation. See [registration permissions](docs/en/README.md#check-registration-permissions).
+
 ## v0.9.0 · Deployment and recovery preview
 
 - Add a [read-only monitor](docs/en/MONITOR.md) for directional backlog, conflicts and archive capacity, with JSON, Prometheus rules and a systemd timer.

@@ -14,6 +14,19 @@ Use the same trusted deployment role each time. The table must already exist, be
 
 Only grant DML permissions to writers. Protect the event log as you protect business data and budget for its growth. There is no automatic pruning. If status exits with 1, stop writes and investigate. Restoring a trigger cannot recreate missing history. Exit code 2 indicates incorrect arguments.
 
+## Check registration permissions
+
+With the development build, run `pgmms doctor --db @a --table public.items` as the deployment role. On exit 1, use the JSON fields below. Omitting `--table` skips the three table checks and returns `null` for them.
+
+| Field | What to check when false |
+|---|---|
+| `schema_privileges` | First installation needs [CREATE on the database](https://www.postgresql.org/docs/18/sql-createschema.html). A repeat installation checks `USAGE` and `CREATE` on the existing `pgmms` schema. If `schema_available` is also false, check the original role and schema ownership first |
+| `table_schema_usage` | Verify the table name and `USAGE` on its schema |
+| `table_lock_privilege` | Registration takes a [SHARE ROW EXCLUSIVE lock](https://www.postgresql.org/docs/18/sql-lock.html). Any one of `UPDATE`, `DELETE`, `MAINTAIN` or `TRUNCATE` on the table suffices for this lock. A role with `UPDATE` needs no extra lock privilege |
+| `trigger_ready` | A new registration needs [TRIGGER](https://www.postgresql.org/docs/18/sql-createtrigger.html) on the table. Repeat registration can reuse the existing pair of capture triggers |
+
+This read-only check does not take the registration lock. Use `init` to register the table and `status` to verify existing triggers and column layouts. Synchronization also requires read and write access to the business tables. Check migration and managed mode permissions separately. The [role test](../../tests/roles.sh) uses two direct databases, separate deployment roles and an application writer. It verifies blocked metadata access, login revocation, credential rotation and catch-up.
+
 ## Column layout checks
 
 The v0.7.0 preview reports `layout_ok` for each table and the entire database. A column rename, a type or length change, a new column, a nullability change, and dropping and recreating a column under the same name now fail both local status and repeated registration. Preserve the existing mapping and data while investigating. [The regression results](../acceptance/layout.md) cover detection only. Use [coordinator migrations](MIGRATIONS.md) for nullable additions, renames and supported widening while a writer is offline. Check `ddl_revision` and `migrations_ok` on every member. See [local layout changes](MIGRATIONS.md#local-layout-changes) for transaction holds and recovery.

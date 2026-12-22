@@ -20,6 +20,19 @@ psql --version
 
 使用本地 Unix socket 或 libpq 环境变量。参考 [连接配置](../configs/pg.env.example)。使用权限为 0600 的 PGPASSFILE，应用角色只授予受管表所需的 DML 权限。
 
+## 登记前检查权限
+
+开发版用部署角色执行 `pgmms doctor --db @a --table public.items`。若命令返回 JSON 且退出码为 1，可根据下表排查权限。省略 `--table` 只检查数据库，下面三个表级字段为 `null`。
+
+| 字段 | 返回 `false` 时的处理 |
+|---|---|
+| `schema_privileges` | 首次安装检查当前数据库上的 [CREATE](https://www.postgresql.org/docs/18/sql-createschema.html)。已安装时检查 `pgmms` 模式的 `USAGE` 和 `CREATE`。若 `schema_available` 也为假，先核对原部署角色和模式归属 |
+| `table_schema_usage` | 核对表名和业务模式的 `USAGE` |
+| `table_lock_privilege` | 登记要申请 [SHARE ROW EXCLUSIVE 锁](https://www.postgresql.org/docs/18/sql-lock.html)。表上的 `UPDATE`、`DELETE`、`MAINTAIN` 或 `TRUNCATE` 任一项满足锁权限。已有 `UPDATE` 就无需增加其他锁权限 |
+| `trigger_ready` | 新表登记检查表上的 [TRIGGER](https://www.postgresql.org/docs/18/sql-createtrigger.html)。重复登记可复用两个已有的捕获触发器 |
+
+检查只读，不申请登记锁。最终登记结果看 `init`，已登记表的触发器和列结构看 `status`。同步还需要部署角色能读取和写入业务表。上述检查不代替迁移或托管模式的权限核验。业务写入角色仅授予业务模式的 `USAGE` 和必要的表级 DML 权限。
+
 ## 故障排查
 
 - `doctor` 失败时检查版本、主键、对象类型、写权限与 pgactive 直接复制冲突。
