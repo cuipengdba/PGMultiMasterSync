@@ -29,6 +29,8 @@ The randomized delay starts at 1–2 seconds and doubles up to 30–60 seconds. 
 
 In the [three-VM network test](../acceptance/network.md), A and B synchronized during a 25-second interruption to C. C kept accepting local writes. Within 15 seconds of the first successful probe, all three databases had 601 matching rows and 33 applied transactions. Three subsequent writes also converged. This test covered one direct worker and up to eight simultaneous status clients.
 
+Run `make reconnect-test` to reproduce a separate [concurrent reconnect test](../acceptance/reconnect.md) inside an isolated container. Sixteen one-shot clients raced to sync the same three databases after a restart. The next 16 clients reported zero new transactions in all 96 directions. This deliberately exercises duplicate requests. Keep a single polling process in normal use.
+
 For managed transport, invite C from A using the same pipeline as for B and change the target service and node label. Run one pass of direct sync to introduce peers. Then start the [managed controller](README.md#transport-tests) as the only polling process.
 
 ```bash

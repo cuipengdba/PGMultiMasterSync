@@ -20,6 +20,16 @@ integration:
 	  --mount "type=bind,source=$(CURDIR)/tests,target=/tests,readonly" \
 	  --entrypoint bash $(PG_IMAGE) -ec 'bash /tests/integration.sh && bash /tests/mesh.sh && bash /tests/conflicts.sh && bash /tests/archive.sh && bash /tests/rebuild.sh && bash /tests/baseline.sh && bash /tests/repair.sh && bash /tests/migrations.sh && bash /tests/isolation.sh && bash /tests/shadow.sh && bash /tests/pressure.sh'
 
+.PHONY: reconnect-test
+reconnect-test:
+	mkdir -p bin
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms-linux-amd64 ./cmd/pgmms
+	docker run --rm --platform linux/amd64 --network none --user postgres \
+	  --cpus=3 --memory=1536m --pids-limit 560 --tmpfs /tmp:rw,exec,size=850m,mode=1777 \
+	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-linux-amd64,target=/opt/pgmms,readonly" \
+	  --mount "type=bind,source=$(CURDIR)/tests/reconnect.sh,target=/opt/reconnect.sh,readonly" \
+	  --entrypoint bash $(PG_IMAGE) -ec 'bash -n /opt/reconnect.sh && exec timeout 480s bash /opt/reconnect.sh'
+
 .PHONY: package
 package:
 	bash scripts/package.sh
