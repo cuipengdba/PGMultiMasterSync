@@ -35,6 +35,12 @@ Use a writable parent and a new private path. Reserve `pgmms_ta`, `pgmms_tb` and
 
 The three-VM trial recovered the business data and reached generation 2. A later batch fell back to direct delivery during replication timeouts. The next set of writes used all six pgactive paths without intervention. The intermittent worker failure is still under investigation. The release gate remains open.
 
+## Membership checks
+
+The [v0.6.0 release](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.6.0) passed both CI runs. We verified the upgrade from v0.5.0 and repeated the binding without changing identities. A retirement interrupted after updating C resumed with the same task ID. A and B continued exchanging changes, while C kept its own new writes. A separate unexplained detach remained isolated.
+
+The [three-VM record](../acceptance/membership.md) includes two failed startup attempts and recovery in the original directory. All six directions worked after cutover. Each business database ended with 11 rows and 12 matching receipts. Separate [draft and published download checks](../acceptance/v0.6.0.md) passed. A known v0.6.0 limitation affects unmanaged column changes. Local status and repeated registration can succeed while synchronization refuses the changed layout.
+
 ## Archive and recovery checks
 
 The [v0.5.0 Linux amd64 preview](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.5.0) matched two clean builds and both CI runs. We downloaded the draft and the published files separately. Each passed the checksum, version and commit checks in an offline PostgreSQL 18.7 container. After joining a second database, we removed one sealed packet from the source. Sync restored it from the archive. Both databases kept matching receipts and a stock count of 90.
