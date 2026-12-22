@@ -13,6 +13,9 @@ BEGIN
        OR (req->>'group')::uuid IS DISTINCT FROM (SELECT group_id FROM pgmms.mesh)
        OR req->>'manifest' IS DISTINCT FROM pgmms.transfer_digest()
        OR NOT EXISTS(SELECT FROM pgmms.members WHERE member_id=(req->>'node')::uuid AND state='active')
+       OR (coalesce(req->>'donor','')<>'' AND NOT EXISTS (
+            SELECT FROM pgmms.members WHERE member_id=(req->>'donor')::uuid
+            AND member_id<>(req->>'node')::uuid AND state='active'))
        OR jsonb_array_length(req->'bodies') NOT BETWEEN 1 AND 256 THEN
         RAISE EXCEPTION 'invalid archive recovery request';
     END IF;

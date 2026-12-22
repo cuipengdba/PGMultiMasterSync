@@ -28,6 +28,14 @@ For managed transport, configure the same environment variable in the controller
 
 The standalone `archive` command also accepts `--dir` for that invocation. It tries to fill known gaps, then verifies or writes the sealed history visible at startup. `verified` counts checked packets. `unsealed: true` means committed work is still awaiting normal export. Ongoing sync archives packets it sends. The per-link `archived` count includes verified existing files. Each digest has one file. `restored` counts repaired copies across the pair. Waiting and conflicted receipts retain their original local state.
 
+## Recovery from a peer
+
+The v0.8 development build checks the current peer automatically during `sync`, `run` and managed synchronization. In v0.7.0, run `archive` on the surviving peer first. The standalone archive command only accesses the specified database.
+
+A local receipt is required. If no archive is configured or a file is absent, the other active member can supply the exact bytes. Both members must recognize each other and agree on group, coordinator and registered schema. Existing corrupt files, symlinks and inaccessible directories still block recovery. The controller verifies the entire set and, when configured, saves missing files before restoring the database. The receiver keeps its own conflict and waiting states. The optional `from_peer` field counts the subset of `restored` obtained from this peer.
+
+One attempt uses one peer plus any local archive. When the set is incomplete the database stays unchanged. Subsequent rounds can try other links. See the [three-guest test](../acceptance/peer-recovery.md).
+
 ## Upgrade from v0.4.0
 
 Test on isolated copies. Pause writers and finish synchronization with the old binary. Check membership, data, row versions and transaction digests across all nodes with no unresolved transactions. If history is already incomplete, pause joins and decisions and preserve all copies. An upgrade cannot reconstruct missing receipts.

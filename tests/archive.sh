@@ -121,6 +121,10 @@ conflict=$(state c)
 sql c "DELETE FROM pgmms.packets WHERE state='conflict'"
 unset PGMMS_ARCHIVE
 reject "$bin" sync --db @c --peer @b
+grep -q '"from_peer":1' rejected.log
+[[ $(state c) == "$conflict" ]]
+# The donor applied its own transaction. Its receipt must never resolve C's conflict.
+sql c "DELETE FROM pgmms.packets WHERE state='conflict'"
 export PGMMS_ARCHIVE="$PWD/vault"
 "$bin" archive --db @c >report.json
 grep -q '"restored":1' report.json
@@ -129,11 +133,42 @@ id=$("$bin" conflicts --db @a |grep -oE '"id": *"[a-f0-9]{64}"' |cut -d'"' -f4)
 "$bin" resolve --db @a --conflict "$id" --keep B >/dev/null
 run
 equal decision
-echo 'PASS: missing remote tail detected and local conflict receipt restored before resolution'
+echo 'PASS: both peer and archive recovery preserved the receiver conflict before resolution'
+
+# Damage a body without changing its digest in the donor. A valid local
+# receipt cannot make that copy trustworthy. A partially available set
+# must not change the local database or publish a replacement file.
+origin=$(sql a "SELECT node_id FROM pgmms.node")
+head=$(sql a "SELECT digest FROM pgmms.packets WHERE origin='$origin' AND batch=1")
+second=$(sql a "SELECT digest FROM pgmms.packets WHERE origin='$origin' AND batch=2")
+[[ $head =~ ^[a-f0-9]{64}$ && $second =~ ^[a-f0-9]{64}$ ]]
+before=$(state a)
+sql a "DELETE FROM pgmms.packets WHERE digest IN ('$head','$second')"
+after=$(state a)
+mv "vault/$head.pgmms" first
+mv "vault/$second.pgmms" second
+sql b "UPDATE pgmms.packets SET body=body||jsonb_build_object('bad',true) WHERE digest='$second'"
+reject "$bin" sync --db @a --peer @b
+[[ $(state a) == "$after" && ! -e vault/$head.pgmms && ! -e vault/$second.pgmms ]]
+sql b "UPDATE pgmms.packets SET body=body-'bad' WHERE digest='$second'"
+# An intact peer must never mask an existing invalid archive entry.
+printf 'private-broken' >"vault/$head.pgmms"
+reject "$bin" sync --db @a --peer @b
+[[ $(state a) == "$after" && $(cat "vault/$head.pgmms") == private-broken ]]
+rm "vault/$head.pgmms"
+ln -s ../first "vault/$head.pgmms"
+reject "$bin" sync --db @a --peer @b
+[[ $(state a) == "$after" && -L vault/$head.pgmms ]]
+unlink "vault/$head.pgmms"
+"$bin" sync --db @a --peer @b >report.json
+grep -q '"restored":2,"from_peer":2' report.json
+cmp first "vault/$head.pgmms"
+cmp second "vault/$second.pgmms"
+[[ $(state a) == "$before" ]]
+echo 'PASS: two exact peer bodies repopulated missing files, corrupt copies and redirects refused'
 
 # Missing source head, own decision tail, remote tombstone and the same
 # decision on a receiver. No complete proof means no partial repair.
-origin=$(sql a "SELECT node_id FROM pgmms.node")
 last=$(sql a "SELECT next_batch-1 FROM pgmms.mesh")
 digest=$(sql a "SELECT digest FROM pgmms.packets WHERE origin='$origin' AND batch=$last AND body ? 'decision'")
 [[ $digest =~ ^[a-f0-9]{64}$ ]]
@@ -162,9 +197,11 @@ reject "$bin" archive --db @a
 [[ $(state a) == "$damaged" ]]
 unlink "vault/$digest.pgmms"
 mv kept "vault/$digest.pgmms"
+mv "vault/$head.pgmms" checked
 echo 'PASS: missing, corrupted and redirected files leave all gaps and business rows untouched'
 "$bin" sync --db @a --peer @b >report.json
-grep -q '"restored":4' report.json
+grep -q '"restored":4,"from_peer":1' report.json
+cmp checked "vault/$head.pgmms"
 [[ $(state a) == "$expected" && $(state b) == "$expected" ]]
 [[ $(identity a) == "$ia" && $(identity b) == "$ib" ]]
 equal restored
@@ -178,10 +215,12 @@ echo 'PASS: sync restored four bodies with exact receipts, no new events, decisi
 # Restoration with a local unsealed write must preserve that write and
 # must not assign a replacement batch to an earlier transaction.
 sql a "DELETE FROM pgmms.packets WHERE origin='$origin' AND batch=1"
+mv "vault/$head.pgmms" pending
 sql a "INSERT INTO items VALUES(99,42,'private-after-gap')"
 sql c "UPDATE items SET qty=100 WHERE id=4"
 run
-grep -q '"restored":1' report.json
+grep -q '"restored":1,"from_peer":1' report.json
+cmp pending "vault/$head.pgmms"
 equal resumed
 for n in a b c;do
     check "$n" "SELECT (SELECT count(*) FROM items)=35

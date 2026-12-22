@@ -110,7 +110,7 @@ func catchUp(ctx context.Context, founder, peer string, a, b hello) (hello, erro
 	if _, err = exchange(ctx, peer, "upgrade", data, nil); err != nil {
 		return b, err
 	}
-	updated, err := inspect(ctx, peer, nil, "hello")
+	updated, err := inspect(ctx, peer, nil, "hello", "")
 	if err != nil {
 		return b, err
 	}

@@ -189,11 +189,15 @@ if [[ $scenario == ddl ]]; then
     [[ $(grep -o '"path":"pgactive"' <<<"$report" | wc -l) == 6 ]]
     [[ $(find vault -name '*.pgmms' | wc -l) == 8 ]]
     # Remove the body of C's old-format UPDATE from B after migration.
-    [[ $(sql b "DELETE FROM pgmms.packets WHERE batch=2 AND origin=(SELECT member_id
-        FROM pgmms.members WHERE label='C') AND body->'events'->0->>'revision'='0' RETURNING 1") == 1 ]]
+    legacy=$(sql b "DELETE FROM pgmms.packets WHERE batch=2 AND origin=(SELECT member_id
+        FROM pgmms.members WHERE label='C') AND body->'events'->0->>'revision'='0' RETURNING digest")
+    [[ $legacy =~ ^[a-f0-9]{64}$ ]]
+    mv "vault/$legacy.pgmms" prior-body
     reject "$PGMMS" status --db @b
     report=$(once)
     [[ $(grep -o '"restored":1' <<<"$report" | wc -l) == 1 ]]
+    [[ $(grep -o '"from_peer":1' <<<"$report" | wc -l) == 1 ]]
+    cmp prior-body "vault/$legacy.pgmms"
     [[ $(grep -o '"transactions":0' <<<"$report" | wc -l) == 6 ]]
     ref=''
     for n in a b c; do
@@ -206,7 +210,7 @@ if [[ $scenario == ddl ]]; then
         ref=$stamp
     done
     [[ $(business) == "$identity" && $(cat "$base/state") == 'pgmms-v1 active 1' ]]
-    echo 'PASS: six pgactive paths after migration, archived legacy packet restored without replay'
+    echo 'PASS: six pgactive paths after migration, peer restored legacy packet and archive without replay'
     exit 0
 fi
 if [[ $scenario != wal ]]; then
@@ -250,12 +254,14 @@ done
 relay 1 17401 "SELECT slot_name,wal_status,invalidation_reason FROM pg_replication_slots WHERE plugin='pgactive'"
 sql a "UPDATE items SET note='ax' WHERE id=1"
 sql c "INSERT INTO items VALUES(12,'C'); UPDATE items SET note='cx' WHERE id=3; DELETE FROM items WHERE id=4"
-# Lose C's first sealed source packet as well as the transport WAL.
+# Lose every business copy of C's first sealed packet as well as the transport WAL.
 # Without proof, no new generation, reassignment or partial replay.
 hash=$(sql c "SELECT digest FROM pgmms.packets WHERE origin=(SELECT node_id FROM pgmms.node) AND batch=1")
 [[ $hash =~ ^[a-f0-9]{64}$ ]]
 mv "vault/$hash.pgmms" original
-sql c 'DELETE FROM pgmms.packets WHERE origin=(SELECT node_id FROM pgmms.node) AND batch=1'
+for n in a b c; do
+    [[ $(sql "$n" "DELETE FROM pgmms.packets WHERE digest='$hash' RETURNING 1") == 1 ]]
+done
 if once >gap.json 2>&1; then exit 1; fi
 grep -q '"reason":"archive-unavailable"' gap.json
 [[ $(cat "$base/state") == 'pgmms-v1 active 1' && ! -e $base/g2 ]]
@@ -280,7 +286,9 @@ rc=0
 PATH="$root/fault:$PATH" once >detached.log || rc=$?
 [[ $rc == 78 && $(cat "$base/state") == 'pgmms-v1 active 1' && -s $base/g1/maintenance ]]
 grep -q '"path":"direct"' detached.log
+grep -q '"restored":2' detached.log
 grep -q '"restored":1' detached.log
+if grep -q '"from_peer"' detached.log; then exit 1; fi
 [[ $(relay 1 17401 "SELECT node_status FROM pgactive.pgactive_nodes WHERE node_name='tc'") == k ]]
 [[ $(relay 1 17401 "SELECT count(*) FROM pgmms_relay.packets WHERE body ? 'maintenance'") == 1 ]]
 task=$(cut -d' ' -f2 "$base/g1/maintenance")

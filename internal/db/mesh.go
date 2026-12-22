@@ -78,7 +78,7 @@ SET LOCAL client_min_messages=warning;
 SET LOCAL pgmms.client='7';
 `)
 	switch action {
-	case "invite", "snapshot", "hello", "export", "receive", "conflicts", "resolve", "archive_info", "archive", "missing", "restore", "migrate", "changes", "upgrade":
+	case "invite", "snapshot", "hello", "export", "receive", "conflicts", "resolve", "archive_info", "archive", "missing", "rescue", "restore", "migrate", "changes", "upgrade":
 		// Refuse old handlers before redeeming an invitation or moving data.
 		sql.WriteString("SELECT barrier, edits FROM pgmms.versions,pgmms.receipts LIMIT 0;\n")
 		if action != "conflicts" {
@@ -180,7 +180,7 @@ type hello struct {
 	Invalid                            int
 	Resume                             bool
 	Unresolved                         int
-	restored                           int
+	restored, fetched                  int
 }
 
 // Validate membership even if there is no payload to send. The founder
@@ -212,13 +212,14 @@ type delivery struct {
 type Result struct {
 	OK         bool       `json:"ok"`
 	Restored   int        `json:"restored,omitempty"`
+	FromPeer   int        `json:"from_peer,omitempty"`
 	Blocked    int        `json:"blocked_tables,omitempty"`
 	Invalid    int        `json:"unrepresentable,omitempty"`
 	Links      []delivery `json:"links"`
 	Unresolved int        `json:"unresolved"`
 }
 
-func inspect(ctx context.Context, database string, store *packetStore, action string) (hello, error) {
+func inspect(ctx context.Context, database string, store *packetStore, action, peer string) (hello, error) {
 	data, err := exchange(ctx, database, action, nil, nil)
 	if err != nil {
 		return hello{}, err
@@ -234,21 +235,21 @@ func inspect(ctx context.Context, database string, store *packetStore, action st
 		return h, errors.New("inactive node or coordinator")
 	}
 	if !h.Contiguous {
-		if store == nil {
+		if store == nil && peer == "" {
 			return h, errHistory
 		}
-		n, err := store.restore(ctx, database, h)
+		n, fetched, err := store.restore(ctx, database, peer, h)
 		if err != nil {
 			return h, err
 		}
-		fresh, err := inspect(ctx, database, nil, action)
+		fresh, err := inspect(ctx, database, nil, action, "")
 		if err != nil {
 			return h, err
 		}
 		if fresh.Group != h.Group || fresh.Node != h.Node || fresh.Manifest != h.Manifest {
 			return h, errHistory
 		}
-		fresh.restored = n
+		fresh.restored, fresh.fetched = n, fetched
 		return fresh, nil
 	}
 	return h, nil
@@ -346,15 +347,16 @@ func SyncVia(ctx context.Context, left, right string, pair RelayPair) (Result, e
 		}
 		defer store.Close()
 	}
-	a, err := inspect(ctx, left, store, "hello")
+	a, err := inspect(ctx, left, store, "hello", right)
 	if err != nil {
 		return result, err
 	}
-	b, err := inspect(ctx, right, store, "hello")
+	b, err := inspect(ctx, right, store, "hello", left)
 	if err != nil {
 		return result, err
 	}
 	result.Restored = a.restored + b.restored
+	result.FromPeer = a.fetched + b.fetched
 	if a.Manifest != b.Manifest {
 		if a.Revision > b.Revision {
 			b, err = catchUp(ctx, left, right, a, b)

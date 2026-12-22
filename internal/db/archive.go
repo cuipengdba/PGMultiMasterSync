@@ -41,44 +41,32 @@ func (s *packetStore) save(ctx context.Context, packets []json.RawMessage, group
 
 // Recovery uses the local receipt, never an archive-supplied acknowledgement.
 // Load and verify the complete missing set before opening a write transaction.
-func (s *packetStore) restore(ctx context.Context, database string, h hello) (int, error) {
+func (s *packetStore) restore(ctx context.Context, database, peer string, h hello) (int, int, error) {
 	data, err := exchange(ctx, database, "missing", nil, nil)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	var missing []string
-	if json.Unmarshal(data, &missing) != nil || len(missing) == 0 {
-		return 0, errHistory
+	if json.Unmarshal(data, &missing) != nil {
+		return 0, 0, errHistory
 	}
-	if len(missing) > 256 {
-		return 0, errArchive
-	}
-	bodies := make([]string, 0, len(missing))
-	remaining := archiveLimit
-	for _, digest := range missing {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		body, err := s.read(digest, remaining)
-		if err != nil {
-			return 0, err
-		}
-		remaining -= len(body)
-		bodies = append(bodies, string(body))
-	}
-	request, err := json.Marshal(map[string]any{"node": h.Node, "group": h.Group, "manifest": h.Manifest, "bodies": bodies})
+	plan, err := s.collect(ctx, peer, h, missing)
 	if err != nil {
-		return 0, errArchive
+		return 0, 0, err
+	}
+	request, err := json.Marshal(map[string]any{"node": h.Node, "group": h.Group, "manifest": h.Manifest, "bodies": plan.bodies, "donor": plan.donor})
+	if err != nil {
+		return 0, 0, errArchive
 	}
 	raw, err := exchange(ctx, database, "restore", request, nil)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	var out struct{ Restored int }
 	if json.Unmarshal(raw, &out) != nil || out.Restored != len(missing) {
-		return 0, errArchive
+		return 0, 0, errArchive
 	}
-	return out.Restored, nil
+	return out.Restored, plan.fetched, nil
 }
 
 // Archive backfills sealed history that predates archive-enabled transport.
@@ -90,7 +78,7 @@ func Archive(ctx context.Context, database, path string) (ArchiveReport, error) 
 		return result, err
 	}
 	defer store.Close()
-	h, err := inspect(ctx, database, store, "archive_info")
+	h, err := inspect(ctx, database, store, "archive_info", "")
 	if err != nil {
 		return result, err
 	}

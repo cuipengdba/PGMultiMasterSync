@@ -49,6 +49,8 @@ The [three-VM record](../acceptance/membership.md) includes two failed startup a
 
 ## Archive and recovery checks
 
+The [v0.8 development build](ARCHIVE.md#recovery-from-a-peer) restored missing packet bodies from a peer and kept local conflict decisions intact. Three independent Linux guests finished with 43 matching packets and 43 receipts each. Recovery from a common baseline when every copy is missing remains open.
+
 The [v0.5.0 Linux amd64 preview](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.5.0) matched two clean builds and both CI runs. We downloaded the draft and the published files separately. Each passed the checksum, version and commit checks in an offline PostgreSQL 18.7 container. After joining a second database, we removed one sealed packet from the source. Sync restored it from the archive. Both databases kept matching receipts and a stock count of 90.
 
 The [upgrade test](../../tests/archive.sh) rejected a damaged v0.4.0 history, then migrated the repaired history and recovered missing packets. All three databases finished with 35 rows and 43 packets each. The [release record](../acceptance/v0.5.0.md) separates these checks from the three-VM development trials. This unsigned preview requires a matching local receipt and archive for each missing packet. Recovery without either piece of evidence and the 72-hour run remain open.
