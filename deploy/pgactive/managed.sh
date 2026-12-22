@@ -56,28 +56,48 @@ verify_dir(){
         [[ $(sed -n 2p "$d/postmaster.pid") == "$d" ]] || fail 'unexpected postmaster directory'
     fi
 }
-stop_group(){
-    local g=$1 mode=$2 n d
-    if [[ ! -d $g && $mode == stop ]]; then return; fi
+stop_node(){
+    local d=$1
+    if [[ -f $d/postmaster.pid ]]; then
+        local_pg pg_ctl -D "$d" -m fast -w -t 240 stop >/dev/null || return 1
+    fi
+    [[ ! -e $d/postmaster.pid ]]
+}
+retire_group(){
+    local g=$1 n d
     for n in "${nodes[@]}"; do
         d=$g/$n
-        if [[ ! -e $d && $mode == stop ]]; then continue; fi
         verify_dir "$d"
-        if [[ -f $d/postmaster.pid ]]; then
-            local_pg pg_ctl -D "$d" -m fast -w -t 240 stop >/dev/null
-        fi
-        [[ ! -e $d/postmaster.pid ]] || fail 'old transport still running'
-        if [[ $mode == retire ]]; then
-            # Even a later manual startup cannot accept the old socket peers.
-            save "$d/pg_hba.conf" $'local all all reject\nlocal replication all reject'
-            save "$d.retired" retired
-        fi
+        stop_node "$d" || fail 'old transport still running'
+        # Even a later manual startup cannot accept the old socket peers.
+        save "$d/pg_hba.conf" $'local all all reject\nlocal replication all reject'
+        save "$d.retired" retired
     done
 }
 stop_all(){
     read_state
-    stop_group "$group" stop
-    if [[ $phase == building && $gen -gt 1 ]]; then stop_group "$base/g$((gen-1))" stop; fi
+    local g n d pid failed=0
+    local -a groups=("$group") targets=() children=()
+    if [[ $phase == building && $gen -gt 1 ]]; then groups+=("$base/g$((gen-1))"); fi
+    # Check every existing identity before sending any shutdown request.
+    for g in "${groups[@]}"; do
+        for n in "${nodes[@]}"; do
+            d=$g/$n
+            if [[ ! -e $d && ! -L $d ]]; then continue; fi
+            verify_dir "$d"
+            targets+=("$d")
+        done
+    done
+    # A blocked checkpoint must not prevent the other relays from stopping.
+    # Keep the directory lock until every pg_ctl has returned, even on failure.
+    for d in "${targets[@]}"; do
+        stop_node "$d" &
+        children+=("$!")
+    done
+    for pid in "${children[@]}"; do
+        wait "$pid" || failed=1
+    done
+    (( failed == 0 )) || fail 'transport shutdown incomplete, check logs and retry stop'
 }
 if [[ $1 == stop ]]; then stop_all; exit 0; fi
 
@@ -135,7 +155,7 @@ start_node(){
     if [[ ! -e $d ]]; then
         [[ $phase == building && ! -e $d.pgid ]] || fail 'missing transport history'
         [[ $method == fsync || $method == syncfs ]] || fail 'invalid initdb sync method'
-        # Never hand an incomplete PGDATA to start_node or stop_group. Leave
+        # Never hand an incomplete PGDATA to start_node or retire_group. Leave
         # interrupted staging directories for inspection, never start them.
         stage=$(mktemp -d "$d.init.XXXXXXXX")
         local_pg initdb --sync-method="$method" --no-locale -E UTF8 --auth-local=peer --auth-host=reject -D "$stage" >/dev/null
@@ -343,7 +363,7 @@ once(){
     fi
     if ((gen>1)); then
         verify_previous
-        stop_group "$base/g$((gen-1))" retire
+        retire_group "$base/g$((gen-1))"
     fi
     pin_members
     check_peers

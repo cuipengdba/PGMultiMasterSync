@@ -127,7 +127,7 @@ finish_retirement(){
     uuid "$job" && [[ $verb == retire && $owner == "$control" && $gid == "$cluster" && $gen == "$epoch" &&
         $index =~ ^[23]$ && $target == "${pinned[index]}" && -n $stamp && -z $extra ]] || fail 'retirement audit mismatch'
     if [[ $phase == active ]]; then
-        stop_group "$group" retire
+        retire_group "$group"
         for i in "$index" 1 "$((5-index))"; do
             s=${services[i-1]}
             row=$(business_sql "$s" "WITH fenced AS (
