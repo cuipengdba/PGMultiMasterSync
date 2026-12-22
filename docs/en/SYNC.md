@@ -1,6 +1,6 @@
 # Two writable databases
 
-These direct commands apply to unmanaged groups. Re-run `init` on every existing database when upgrading to v0.6.0. For a [managed group](MEMBERSHIP.md), use the original controller for all transfers after binding.
+These direct commands apply to unmanaged groups. Re-run `init` on every existing database when [upgrading to v0.7.0](MIGRATIONS.md). For a [managed group](MEMBERSHIP.md), use the original controller for all transfers after binding.
 
 Use a disposable PG18.7+ installation, psql and the Linux amd64 preview. Run as a trusted test role.
 

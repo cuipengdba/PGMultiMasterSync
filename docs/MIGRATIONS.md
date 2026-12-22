@@ -2,7 +2,7 @@
 
 [首页](../README.md) · [English](en/MIGRATIONS.md) · [三端验证](acceptance/migrations.md) · [冲突处理](SYNC.md#人工裁决)
 
-**仅适用于 v0.7.0-dev 实验环境。** 已发布的 v0.6.0 没有此命令。当前由建组节点统一提交结构变更，其他成员与它同步时自动追赶。表数据仍可多点写入。示例中 A 是建组节点，B 在线，C 暂时断开同步。
+**仅适用于 v0.7.0 隔离实验。** v0.6.0 没有此命令。当前由建组节点统一提交结构变更，其他成员与它同步时自动追赶。表数据仍可多点写入。示例中 A 是建组节点，B 在线，C 暂时断开同步。
 
 ## 第一次从 v0.6.0 升级
 
@@ -71,4 +71,37 @@ pgmms conflicts --db @c --export "$hold_id" >held.json
 
 核实表的原始定义及数据后，由维护人员修复本地差异。下一轮即使没有新写入也会重试已经修复的表。原列被删除后重建不视为恢复。还有等待事务时不要将数据库当作已追平。已有早期 v0.7 开发组也要在各端用原参数重复一次 `init` 安装新逻辑。详见[三端验证](acceptance/isolation.md)。
 
-当前仍不执行破坏性删列、缩窄、强制非空、主键修改或任意远端 SQL。
+## 预演不兼容变更
+
+把需要缩窄的列、准备停用的列或拟设为非空的列单独写入一个文件。每个文件只有一条语句，主键不可修改。假设原表有 `name varchar(100)`、`optional text`、`remark text` 三列。
+
+```bash
+echo 'ALTER TABLE public.items ALTER COLUMN name TYPE varchar(40);' >101.sql
+echo 'ALTER TABLE public.items ALTER COLUMN optional SET NOT NULL;' >102.sql
+echo 'ALTER TABLE public.items DROP COLUMN remark;' >103.sql
+pgmms migrate --db @a --stage 101.sql
+pgmms migrate --db @a --stage 102.sql
+pgmms migrate --db @a --stage 103.sql
+```
+
+**预演会改变同步行为。** 它不修改业务列，但会在各端创建影子记录，并暂存不符合提案的传入事务。原库仍可按照原结构写入。第一次预演需要在锁内扫描受影响的表。影子表含原始业务数据和主键，按敏感数据管理，只适用于小型实验库。
+
+| 观察项 | 含义 |
+|---|---|
+| `mode=staged` | 已登记规则，业务表的类型和约束保持原样 |
+| `status` 中的 `staged`、`unrepresentable` | 活跃提案和当前不符合提案的字段值数量。按字符而非字节判断长度 |
+| `conversion_holds` | 该节点因规则不满足而整笔等待的事务数。涉及同一键的后继可能另计为等待前置事务 |
+| `conflicts` 中的 `hold_id` | 用于受控导出原包与规则原因。默认输出不含业务行值 |
+
+`pgmms.shadow_values` 按提案和主键保存首次观察值、当前值与候选值。超过长度时不执行强制截断，候选值为空。准备停用的字段不产生候选值，旧节点仍写入该字段时保留原始事务。撤回规则或删除业务行不会自动清理首次观察值。新成员从入组时的快照建立活跃提案的影子记录，旧成员自己的观察历史保留在原库。
+
+如果 40 个字符不足，可按当前列名提交新的宽度提案。新文件取代同一列的旧宽度规则。也可以按原文件名撤回活跃提案，无需再次提供文件内容。
+
+```bash
+echo 'ALTER TABLE public.items ALTER COLUMN name TYPE varchar(80);' >104.sql
+pgmms migrate --db @a --stage 104.sql
+pgmms migrate --db @a --withdraw 102.sql
+pgmms migrate --db @a --withdraw 103.sql
+```
+
+下一轮同步会重新判断积压事务。空值和旧备注按原值恢复，不自动填默认值。撤回操作也会记录新版本，不会复活被替代的旧提案。要撤回当前宽度提案可使用 `--withdraw 104.sql`。此预览不提供物理删列、缩窄或启用强制非空的最终切换。即使没有异常，仍需核对各端版本和积压。[三端验证记录](acceptance/shadow.md)给出了具体步骤和结果。

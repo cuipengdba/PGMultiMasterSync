@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-[![Version](https://img.shields.io/badge/version-v0.6.0-blue)](CHANGELOG.en.md)
+[![Version](https://img.shields.io/badge/version-v0.7.0-blue)](CHANGELOG.en.md)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.7+-336791)](docs/en/README.md)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8)](go.mod)
 [![CI](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml/badge.svg)](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml)
@@ -11,9 +11,9 @@
 
 [Downloads](https://github.com/cuipengdba/PGMultiMasterSync/releases) · [Documentation](docs/en/README.md) · [Roadmap](ROADMAP.en.md)
 
-## [v0.6.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.6.0) · Managed membership preview
+## [v0.7.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.7.0) · Offline schema migration preview
 
-**Existing installations require [an upgrade and identity check](docs/en/MEMBERSHIP.md#upgrade-from-v050).** The controller can resume its own interrupted detach when both the task and the original receipt match. Unexplained detachments stay isolated. Explicit retirement is permanent.
+**[Upgrade every existing database](docs/en/MIGRATIONS.md) before migrating.** The founder can add nullable columns, rename columns and widen supported types with `pgmms migrate`. Returning peers catch up by column ID. Narrowing, retirement and NOT NULL can be [staged and withdrawn](docs/en/MIGRATIONS.md#stage-incompatible-changes). Original columns stay in place.
 
 Write independently to three PostgreSQL databases. One Linux controller manages three local pgactive relay instances. If a business database goes offline, the other two can exchange changes directly. Once the original database returns, the controller replays missing transactions. Use isolated test databases. The 72-hour test is still outstanding.
 

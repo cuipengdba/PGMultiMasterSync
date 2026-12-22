@@ -59,6 +59,7 @@ BEGIN
     INSERT INTO pgmms.migrations SELECT * FROM jsonb_populate_recordset(NULL::pgmms.migrations,request->'migrations');
     UPDATE pgmms.mesh SET ddl_revision=(request->>'revision')::int,ddl_tip=request->>'tip';
     PERFORM pgmms.sync_digest();
+    PERFORM pgmms.populate_shadow(NULL);
     INSERT INTO pgmms.versions SELECT * FROM jsonb_populate_recordset(NULL::pgmms.versions,request->'versions');
     INSERT INTO pgmms.packets SELECT * FROM jsonb_populate_recordset(NULL::pgmms.packets,request->'packets');
     INSERT INTO pgmms.members SELECT * FROM jsonb_populate_recordset(NULL::pgmms.members,request->'members') WHERE member_id<>peer;

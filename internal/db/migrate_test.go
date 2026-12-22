@@ -5,6 +5,21 @@ import (
 	"testing"
 )
 
+func TestStageGrammar(t *testing.T) {
+	const prefix = "alter table public.items "
+	for syntax, kind := range map[string]string{"alter column note type varchar(40)": "narrow", "ALTER COLUMN note SET NOT NULL": "required", "drop column note": "retire"} {
+		raw, err := parsePlan("003.sql", strings.NewReader(prefix+syntax+";"), true)
+		if err != nil || !strings.Contains(string(raw), `"kind":"`+kind+`"`) {
+			t.Fatal(syntax, err)
+		}
+	}
+	for _, syntax := range []string{"alter column note type varchar(0)", "drop column note cascade", "add column x text", "drop column a; alter table public.items drop column b", "drop column note; select 1"} {
+		if _, err := parsePlan("003.sql", strings.NewReader(prefix+syntax), true); err == nil {
+			t.Fatal(syntax)
+		}
+	}
+}
+
 func TestMigrationGrammar(t *testing.T) {
 	plan, err := parseMigration("001-items.sql", strings.NewReader("ALTER TABLE public.items RENAME COLUMN note TO descr;\nALTER TABLE public.items ADD COLUMN extra text; ALTER TABLE public.items ALTER COLUMN descr TYPE varchar(80);"))
 	if err != nil || string(plan) != `{"name":"001-items.sql","steps":[{"column":"note","op":"rename","table":"public.items","target":"descr"},{"column":"extra","op":"add","table":"public.items","type":"text"},{"column":"descr","op":"alter","table":"public.items","type":"varchar(80)"}]}` {

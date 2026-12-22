@@ -24,6 +24,8 @@ BEGIN
     END IF;
     PERFORM pgmms.sync_digest();
     RETURN jsonb_build_object('name',m.filename,'revision',m.revision,'applied',fresh,
+        'mode',CASE m.steps->0->>'op' WHEN 'stage' THEN 'staged' WHEN 'withdraw' THEN 'withdrawn' ELSE 'ddl' END,
+        'unrepresentable',pgmms.shadow_issues(),
         'operations',jsonb_array_length(m.steps),'tip',m.tip);
 END $$;
 SELECT pg_temp.migrate();

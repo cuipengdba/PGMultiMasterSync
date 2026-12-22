@@ -22,7 +22,7 @@ func script(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, part := range []string{"mesh", "version", "migration", "isolation", "seal", "authorize", "apply", "decision", "bootstrap", "receipts", "check_history", "controller"} {
+	for _, part := range []string{"mesh", "version", "migration", "isolation", "shadow", "advance", "seal", "authorize", "apply", "decision", "bootstrap", "receipts", "check_history", "controller"} {
 		marker := []byte("-- include " + part + ".sql")
 		if bytes.Contains(b, marker) {
 			src, e := queries.ReadFile("sql/" + part + ".sql")
@@ -177,6 +177,7 @@ type hello struct {
 	Contiguous                         bool
 	Revision                           int
 	Blocked                            int
+	Invalid                            int
 	Resume                             bool
 	Unresolved                         int
 	restored                           int
@@ -212,6 +213,7 @@ type Result struct {
 	OK         bool       `json:"ok"`
 	Restored   int        `json:"restored,omitempty"`
 	Blocked    int        `json:"blocked_tables,omitempty"`
+	Invalid    int        `json:"unrepresentable,omitempty"`
 	Links      []delivery `json:"links"`
 	Unresolved int        `json:"unresolved"`
 }
@@ -376,6 +378,7 @@ func SyncVia(ctx context.Context, left, right string, pair RelayPair) (Result, e
 	result.Links = []delivery{forward, reverse}
 	result.Unresolved = forward.unresolved + reverse.unresolved
 	result.Blocked = a.Blocked + b.Blocked
-	result.OK = result.Unresolved == 0 && result.Blocked == 0
+	result.Invalid = a.Invalid + b.Invalid
+	result.OK = result.Unresolved == 0 && result.Blocked == 0 && result.Invalid == 0
 	return result, nil
 }

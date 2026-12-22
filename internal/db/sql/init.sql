@@ -106,6 +106,15 @@ SELECT to_regclass('pgmms.migrations') IS NULL AS setup_migration \gset
 -- include migration.sql
 -- include seal.sql
 -- include authorize.sql
+\endif
+SELECT to_regclass('pgmms.schema_holds') IS NULL AS setup_isolation \gset
+\if :setup_isolation
+-- include isolation.sql
+\endif
+SELECT to_regclass('pgmms.shadow_values') IS NULL AS setup_shadow \gset
+\if :setup_shadow
+-- include shadow.sql
+-- include advance.sql
 CREATE OR REPLACE FUNCTION pgmms.capture() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -164,17 +173,15 @@ BEGIN
     INSERT INTO pgmms.outbox (relid, schema_name, table_name, op, old_row, new_row, entity_id, parent_clock)
     VALUES (TG_RELID, TG_TABLE_SCHEMA, TG_TABLE_NAME, TG_OP, before_row, after_row, entity, coalesce(prior.clock,'{}'::jsonb))
     RETURNING event_id INTO event;
+    IF EXISTS(SELECT FROM pgmms.migrations WHERE steps->0->>'op'='stage') THEN
+        PERFORM pgmms.update_shadow(entity,key_data,after_row);
+    END IF;
     PERFORM pgmms.record_version(entity,key_data,columns_wire,prior,actor,event,before_row,after_row);
     RETURN NULL;  -- AFTER ROW triggers ignore the return value.
 END
 $capture$;
 REVOKE ALL ON FUNCTION pgmms.capture() FROM PUBLIC;
 
-\endif
-SELECT to_regclass('pgmms.schema_holds') IS NULL AS setup_isolation \gset
-\if :setup_isolation
--- Upgrade existing v0.7 development groups without rewriting their ledger.
--- include isolation.sql
 -- Replace the old replay handlers atomically with capture. Retain prior audits.
 -- include apply.sql
 \endif

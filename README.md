@@ -2,7 +2,7 @@
 
 **语言 / Language**　[简体中文](README.md) | [English](README.en.md)
 
-[![Version](https://img.shields.io/badge/version-v0.6.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v0.7.0-blue)](CHANGELOG.md)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.7+-336791)](docs/DEPLOY.md)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8)](go.mod)
 [![CI](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml/badge.svg)](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml)
@@ -11,9 +11,9 @@
 
 [下载](https://github.com/cuipengdba/PGMultiMasterSync/releases) · [快速开始](docs/SYNC.md) · [文档索引](docs/README.md) · [版本路线图](ROADMAP.md)
 
-## [v0.6.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.6.0) · 成员重入与退役预览
+## [v0.7.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.7.0) · 离线结构迁移预览
 
-**已有组请先[升级并核对身份](docs/MEMBERSHIP.md#从-v050-升级)。** 托管组使用原目录绑定一次。控制器在维护移除后意外中断时，可核对回执继续恢复。人工退役不会被自动撤销。
+**已有组请先[按原节点名升级](docs/MIGRATIONS.md)。** 建组节点用 `pgmms migrate --db @a 001-items.sql` 提交加列、改名和无损扩宽。离线成员回来后按版本追赶。缩窄、删列和非空约束只能[预演和撤回](docs/MIGRATIONS.md#预演不兼容变更)，不会直接删除或截断原值。
 
 三个 PostgreSQL 18 业务库可以独立写入。配置好服务和一次性邀请后，一台 Linux 控制机负责启动三个 pgactive 传输实例。一个业务库停机时，另外两个仍可直传。原库重启后，控制器自动补齐缺少的事务。**仅用于隔离实验。连续 72 小时验收尚未通过。**
 

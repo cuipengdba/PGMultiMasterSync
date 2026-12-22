@@ -19,7 +19,7 @@ BEGIN
         RAISE EXCEPTION 'invalid snapshot history';
     END IF;
     PERFORM pgmms.sync_digest();
-    IF EXISTS (SELECT FROM pgmms.packets WHERE state='waiting' AND reason='schema') THEN
+    IF EXISTS (SELECT FROM pgmms.packets WHERE state='waiting' AND reason IN ('schema','conversion')) THEN
         RAISE EXCEPTION 'resume local schema holds before bootstrap';
     END IF;
     PERFORM pgmms.seal();

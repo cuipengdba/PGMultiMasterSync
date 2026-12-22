@@ -130,32 +130,6 @@ BEGIN
     UPDATE pgmms.tables SET physical=actual,wire=updated WHERE relid=t.relid;
 END $$;
 
-CREATE FUNCTION pgmms.advance(plan text, operations jsonb, additions uuid[]) RETURNS pgmms.migrations
-LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
-DECLARE
-    m pgmms.migrations; previous text; step jsonb; used int:=0;
-BEGIN
-    IF plan IS NULL OR plan COLLATE "C" !~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\.sql$'
-        OR jsonb_array_length(operations) NOT BETWEEN 1 AND 32 THEN
-        RAISE EXCEPTION 'invalid migration plan';
-    END IF;
-    SELECT ddl_revision+1,ddl_tip INTO STRICT m.revision,previous FROM pgmms.mesh FOR UPDATE;
-    m.filename:=plan;
-    m.steps:=operations;
-    m.added:=additions;
-    m.before_layout:=pgmms.manifest();
-    FOR step IN SELECT value FROM jsonb_array_elements(operations) LOOP
-        IF step->>'op'='add' THEN used:=used+1; END IF;
-        PERFORM pgmms.alter_column(step,CASE WHEN step->>'op'='add' THEN additions[used] END);
-    END LOOP;
-    IF used<>cardinality(additions) THEN RAISE EXCEPTION 'invalid column identity count'; END IF;
-    m.after_layout:=pgmms.manifest();
-    m.tip:=pgmms.digest(jsonb_build_array(previous,to_jsonb(m)-'tip'));
-    INSERT INTO pgmms.migrations SELECT m.*;
-    UPDATE pgmms.mesh SET ddl_revision=m.revision,ddl_tip=m.tip;
-    RETURN m;
-END $$;
-
 CREATE FUNCTION pgmms.lock_schema() RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 DECLARE t record;
@@ -170,4 +144,4 @@ BEGIN
 END $$;
 REVOKE ALL ON pgmms.migrations FROM PUBLIC;
 REVOKE ALL ON FUNCTION pgmms.ledger_ok(),pgmms.sync_digest(),pgmms.translate_event(jsonb),
-    pgmms.alter_column(jsonb,uuid),pgmms.advance(text,jsonb,uuid[]),pgmms.lock_schema() FROM PUBLIC;
+    pgmms.alter_column(jsonb,uuid),pgmms.lock_schema() FROM PUBLIC;

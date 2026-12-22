@@ -9,9 +9,11 @@ spans AS MATERIALIZED (
 SELECT jsonb_build_object(
     'node',node_id,'group',group_id,'manifest',pgmms.transfer_digest(),'revision',ddl_revision,
     'coordinator',coordinator,
+    'invalid',pgmms.shadow_issues(),
     'blocked',(SELECT count(*) FROM jsonb_object_keys(layouts)),
     'resume',EXISTS(SELECT FROM pgmms.packets WHERE state='waiting'
-        AND reason='schema' AND pgmms.affected(body,layouts)='{}'),
+        AND reason IN ('schema','conversion') AND pgmms.affected(body,layouts)='{}'
+        AND pgmms.rule_blocks(body)='{}'),
     'active',coalesce((SELECT jsonb_object_agg(member_id::text,true)
                          FROM pgmms.members WHERE state='active'),'{}'::jsonb),
     'through',next_batch-1,

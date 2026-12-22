@@ -25,6 +25,17 @@ SELECT pgmms.ledger_ok() AS migrations_ok,ddl_revision FROM pgmms.mesh \gset
 \set migrations_ok false
 \set ddl_revision NULL
 \endif
+SELECT to_regclass('pgmms.shadow_values') IS NOT NULL AS has_shadow \gset
+\if :has_shadow
+SELECT pgmms.shadow_issues() AS invalid_values,
+       coalesce((SELECT json_agg(json_build_object('name',p.plan,'kind',p.kind,
+           'unrepresentable',(SELECT count(*) FROM pgmms.shadow_values v
+               WHERE v.plan=p.plan AND v.issue IS NOT NULL)) ORDER BY p.plan)
+           FROM pgmms.proposals p),'[]') AS proposals \gset
+\else
+\set invalid_values 0
+\set proposals '[]'
+\endif
 SELECT to_regclass('pgmms.mesh') IS NOT NULL AS has_mesh \gset
 SELECT to_regclass('pgmms.controller') IS NOT NULL AS has_controller \gset
 \if :has_controller
@@ -42,12 +53,14 @@ SELECT coalesce((SELECT state FROM pgmms.members,pgmms.node WHERE member_id=node
 \if :has_mesh
 SELECT count(*) FILTER (WHERE state='conflict') AS conflicts,
        count(*) FILTER (WHERE state='waiting' AND reason='schema') AS held,
+       count(*) FILTER (WHERE state='waiting' AND reason='conversion') AS conversions,
        count(*) FILTER (WHERE state='waiting') AS waiting FROM pgmms.packets \gset
 SELECT count(*) AS members FROM pgmms.members WHERE state='active' \gset
 \else
 \set conflicts 0
 \set waiting 0
 \set held 0
+\set conversions 0
 \set members 1
 \endif
 -- layout_of includes attnum, type modifiers and nullability. Use the
@@ -81,10 +94,11 @@ tracked AS (
     LEFT JOIN pg_namespace n ON n.oid=c.relnamespace
 )
 SELECT json_build_object(
-    'ok',coalesce((SELECT bool_and(healthy) FROM tracked),false) AND :conflicts=0 AND :waiting=0 AND :'history_ok'::boolean
+    'ok',coalesce((SELECT bool_and(healthy) FROM tracked),false) AND :conflicts=0 AND :waiting=0 AND :invalid_values=0 AND :'history_ok'::boolean
         AND :'identity_ok'::boolean AND :'migrations_ok'::boolean AND :'local_state'='active',
     'local_state',:'local_state','identity_ok',:'identity_ok'::boolean,'generation',:generation,
     'ddl_revision',:ddl_revision,'migrations_ok',:'migrations_ok'::boolean,
+    'unrepresentable',:invalid_values,'staged',:'proposals'::json,'conversion_holds',:conversions,
     'layout_ok',coalesce((SELECT bool_and(layout_ok) FROM tracked),false),
     'receipts_installed',:'has_receipts'::boolean,'history_ok',:'history_ok'::boolean,'missing_packets',:missing_packets,
     'mode',CASE WHEN :generation>0 THEN 'managed' WHEN :members>1 THEN 'direct' ELSE 'local_capture' END,

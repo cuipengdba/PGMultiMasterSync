@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.en.md) · [发布包](https://github.com/cuipengdba/PGMultiMasterSync/releases)
 
+## v0.7.0 · 离线结构迁移预览
+
+- [受控迁移](docs/MIGRATIONS.md)支持加可空列、非主键列改名和无损扩宽。重连时先封存旧写入，按版本和列 ID 转换。旧事务仍按原始摘要核验。
+- 新增 `migrate --stage` 和 `--withdraw`。在影子表中记录原值和候选值，保留无法转换的整笔事务，修订规则后自动重试。不会物理删列、缩窄或启用强制非空。
+- [未登记的局部列变化](docs/acceptance/isolation.md)只隔离涉及异常表的事务及其依赖。状态与列表不展示行值，导出需要明确指定编号并记录审计。
+- 升级时在各业务库重复执行 `init`。本版仅限隔离实验，未签名，连续 72 小时验收仍未通过。
+
 ## v0.6.0 · 成员重入与退役预览
 
 - [托管组](docs/MEMBERSHIP.md)固定物理连接、控制器和传输代次。重复控制器、旧代次和被替换的数据库不能继续收发。

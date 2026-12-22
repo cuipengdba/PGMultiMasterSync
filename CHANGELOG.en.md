@@ -2,6 +2,13 @@
 
 [中文](CHANGELOG.md)
 
+## v0.7.0 · Offline schema migration preview
+
+- [Coordinator migrations](docs/en/MIGRATIONS.md) support nullable additions, renames and lossless widening. Returning peers seal old writes and translate by stable column ID.
+- Stage or withdraw narrowing, column retirement and NOT NULL proposals. Preserve the original columns, shadow values and blocked transactions. Destructive cutover is unavailable.
+- Isolate local column differences while independent transactions continue. Use the audited export to recover held packets.
+- Repeat `init` on every existing database before use. Unsigned experimental build. The 72-hour test remains outstanding.
+
 ## v0.6.0 · Managed membership preview
 
 - [Managed groups](docs/en/MEMBERSHIP.md) pin the controller, physical endpoint and relay generation. Stale generations and copied databases fail the transfer checks.

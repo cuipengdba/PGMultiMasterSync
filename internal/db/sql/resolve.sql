@@ -18,7 +18,7 @@ BEGIN
     -- The receiving member owns the observed layouts. A schema hold can
     -- be exported for recovery, but it can never be settled by --keep.
     IF keep='' THEN
-        SELECT jsonb_build_object('hold_id',h.digest,'layouts',h.layouts,'original',p.body,
+        SELECT jsonb_build_object('hold_id',h.digest,'layouts',h.layouts,'rules',h.rules,'original',p.body,
             'recorded_at',h.recorded_at,'state',p.state) INTO originals
           FROM pgmms.schema_holds h JOIN pgmms.packets p USING(origin,batch,digest)
             JOIN pgmms.receipts r USING(origin,batch,digest)

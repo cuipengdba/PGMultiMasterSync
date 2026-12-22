@@ -85,6 +85,9 @@ BEGIN
     IF op<>'DELETE' AND stored IS DISTINCT FROM merged THEN
         RAISE SQLSTATE 'P1002' USING MESSAGE='value conversion changed data';
     END IF;
+    IF EXISTS(SELECT FROM pgmms.migrations WHERE steps->0->>'op'='stage') THEN
+        PERFORM pgmms.update_shadow(t.table_id,id_key,CASE WHEN op<>'DELETE' THEN stored END);
+    END IF;
     PERFORM pgmms.record_version(t.table_id,id_key,t.wire,prior,origin_id::text,
         (e->>'id')::bigint,before_image,after_image);
 END $$;
@@ -95,7 +98,8 @@ CREATE OR REPLACE FUNCTION pgmms.drain() RETURNS int LANGUAGE plpgsql
 SET search_path = pg_catalog, pg_temp AS $$
 DECLARE packet record; e jsonb; applied int:=0; progress boolean; failure text;
     blocks jsonb:=pgmms.layout_blocks();
-    affected jsonb;
+    affected jsonb; issues jsonb;
+    staged boolean:=EXISTS(SELECT FROM pgmms.proposals);
 BEGIN
     INSERT INTO pgmms.replaying VALUES (pg_current_xact_id());
     LOOP
@@ -103,20 +107,24 @@ BEGIN
         FOR packet IN SELECT origin,batch,body,digest,reason FROM pgmms.packets WHERE state='waiting' ORDER BY batch,origin FOR UPDATE LOOP
             -- Never apply a prefix of a transaction that touches an unknown
             -- local shape. Unrelated keys can still progress in this pass.
-            IF packet.reason='schema' AND (pgmms.digest(packet.body)<>packet.digest OR
+            IF packet.reason IN ('schema','conversion') AND (pgmms.digest(packet.body)<>packet.digest OR
                NOT EXISTS(SELECT FROM pgmms.schema_holds h JOIN pgmms.receipts r USING(origin,batch,digest)
                  WHERE h.origin=packet.origin AND h.batch=packet.batch AND h.digest=packet.digest
-                   AND r.state='waiting' AND r.reason='schema')) THEN
+                   AND r.state='waiting' AND r.reason=packet.reason)) THEN
                 RAISE EXCEPTION 'missing or changed schema hold';
             END IF;
-            IF blocks<>'{}' THEN
+            IF blocks<>'{}' OR staged THEN
                 affected:=pgmms.affected(packet.body,blocks);
-                IF affected<>'{}' THEN
-                    INSERT INTO pgmms.schema_holds(origin,batch,digest,layouts)
-                        VALUES(packet.origin,packet.batch,packet.digest,affected)
-                        ON CONFLICT(origin,batch) DO NOTHING;
-                    UPDATE pgmms.packets SET reason='schema' WHERE origin=packet.origin
-                        AND batch=packet.batch AND reason IS DISTINCT FROM 'schema';
+                issues:=CASE WHEN affected='{}' AND staged THEN pgmms.rule_blocks(packet.body) ELSE '{}'::jsonb END;
+                IF affected<>'{}' OR issues<>'{}' THEN
+                    failure:=CASE WHEN affected<>'{}' THEN 'schema' ELSE 'conversion' END;
+                    INSERT INTO pgmms.schema_holds AS h(origin,batch,digest,layouts,rules)
+                        VALUES(packet.origin,packet.batch,packet.digest,affected,issues)
+                        ON CONFLICT(origin,batch) DO UPDATE SET
+                          layouts=excluded.layouts||h.layouts,rules=h.rules||excluded.rules
+                          WHERE NOT (h.layouts @> excluded.layouts AND h.rules @> excluded.rules);
+                    UPDATE pgmms.packets SET reason=failure WHERE origin=packet.origin
+                        AND batch=packet.batch AND reason IS DISTINCT FROM failure;
                     CONTINUE;
                 END IF;
             END IF;
