@@ -8,6 +8,13 @@ export LC_ALL=C TZ=UTC PGCONNECT_TIMEOUT=5 PGMMS_PEERS=@a,@b,@c
 manager=$(cd "$(dirname "$0")/../deploy/pgactive" && pwd -P)/managed.sh
 test_dir=$(cd "$(dirname "$0")" && pwd -P)
 scenario=${PGMMS_SCENARIO:-wal}
+service_pid=''
+daemon=false
+if [[ $scenario == daemon ]];then
+    daemon=true
+    scenario=compound
+    source "$test_dir/daemon.sh"
+fi
 [[ $scenario =~ ^(wal|retire|unknown|ddl|compound)$ ]]
 lab=false
 resume=false
@@ -57,6 +64,7 @@ cleanup(){
     rc=$?
     trap - EXIT
     set +e
+    if [[ -n $service_pid ]];then stop_service || rc=1;fi
     if $lab; then
         if [[ -f $base/state ]]; then bash "$manager" stop "$base" || rc=1; fi
         exit "$rc"
@@ -295,7 +303,7 @@ if [[ $scenario == compound ]]; then
     echo 'PASS: isolated C retained revision zero writes while A and B used a newly allocated column'
     # Only the controller may detach the lost transport member. No edits to
     # pgactive catalogs or generation files, no invitation or manual repair.
-    report=$(once)
+    if $daemon;then start_recovery;else report=$(once);fi
     grep -q '"path":"direct"' <<<"$report"
     [[ $(cat "$base/state") == 'pgmms-v1 active 2' && ! -e $base/g3 ]]
     [[ $(cut -d' ' -f1 "$base/g1/maintenance") == wal_removed ]]
@@ -316,10 +324,14 @@ if [[ $scenario == compound ]]; then
              FROM pgmms.mesh") == t ]]
         sql "$n" "INSERT INTO items(id,label) VALUES(ascii('$n'),'$n')"
     done
-    report=$(once)
-    [[ $(grep -o '"path":"pgactive"' <<<"$report" |wc -l) == 6 ]]
-    idle=$(once)
-    [[ $(grep -o '"transactions":0' <<<"$idle" |wc -l) == 6 ]]
+    if $daemon;then
+        await_service_writes
+    else
+        report=$(once)
+        [[ $(grep -o '"path":"pgactive"' <<<"$report" |wc -l) == 6 ]]
+        idle=$(once)
+        [[ $(grep -o '"transactions":0' <<<"$idle" |wc -l) == 6 ]]
+    fi
     snapshot=''
     for n in a b c;do
         result=$(sql "$n" "SELECT count(*),pgmms.digest(jsonb_agg(to_jsonb(i) ORDER BY id)),
@@ -331,6 +343,11 @@ if [[ $scenario == compound ]]; then
         snapshot=$result
     done
     [[ $(cat "$base/state") == 'pgmms-v1 active 2' && ! -e $base/g3 && $(business) == "$identity" ]]
+    if $daemon;then
+        stop_service
+        [[ -z $(find "$base/g2" -name postmaster.pid -print -quit) ]]
+        echo 'PASS: daemon stopped its own relays cleanly'
+    fi
     echo 'PASS: T10 WAL loss, confirmed automatic detach, migrated old edits and deletion, six paths restored'
     exit 0
 fi

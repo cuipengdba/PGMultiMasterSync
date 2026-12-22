@@ -49,7 +49,9 @@ The [three-VM record](../acceptance/membership.md) includes two failed startup a
 
 ## Archive and recovery checks
 
-The v0.9 development build adds [archive disk monitoring](ARCHIVE.md#archive-disk-monitoring-and-protection). The [three-VM report](../acceptance/compound.md) covers old-schema writes, loss of relay WAL and automatic removal during maintenance. After a readiness timeout the same controller was invoked again with all three existing relay identities. Unattended recovery still needs a separate run.
+In the v0.9 development build, `pgmms status` returns a nonzero exit code with `no_direct_pgactive=false` if pgactive was installed in a registered business database. The check applies to that database, including extensions that have not joined a group yet. Keep native replay separate from the new application path. See the [two-way native replay test](../acceptance/native.md) and the [unattended recovery test](../acceptance/daemon.md).
+
+The v0.9 development build adds [archive disk monitoring](ARCHIVE.md#archive-disk-monitoring-and-protection). The [three-VM report](../acceptance/compound.md) covers old-schema writes, loss of relay WAL and automatic removal during maintenance. After a readiness timeout the same controller was invoked again with all three existing relay identities. The later unattended exercise injects a failure while the third replacement instance is being initialized.
 
 The [v0.8.0 release checks](../acceptance/v0.8.0.md) include both CI builds, the three-VM exercise and a replay using the anonymously downloaded Linux package.
 

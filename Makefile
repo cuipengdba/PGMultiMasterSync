@@ -25,13 +25,13 @@ package:
 	bash scripts/package.sh
 
 
-.PHONY: relay-test managed-test membership-test timeout-test timeout-reference
+.PHONY: relay-test managed-test native-test membership-test timeout-test timeout-reference
 membership-test:
 	$(MAKE) managed-test PGMMS_SCENARIO=unknown
 	$(MAKE) managed-test PGMMS_SCENARIO=retire
 
 PGMMS_SCENARIO ?= wal
-relay-test managed-test timeout-test timeout-reference:
+relay-test managed-test native-test timeout-test timeout-reference:
 	test -n "$(PGACTIVE_BUNDLE)" && test -f "$(PGACTIVE_BUNDLE)"
 	mkdir -p bin
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms-linux-amd64 ./cmd/pgmms

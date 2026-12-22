@@ -78,6 +78,19 @@ tar czf pgactive-test.tgz -C "$stage" usr
 
 在 PGMultiMasterSync 源码根目录运行 `make relay-test PGACTIVE_BUNDLE=/path/to/pgactive-test.tgz`。测试容器使用 `--network none` 和临时目录。只在容器内的专用库缩小 WAL 保留量、停止 TC、切换 WAL 并触发检查点。脚本要求读到真实的 `lost` 与 `wal_removed`。
 
+### 复现常驻恢复和原生双向回放检查
+
+使用相同的本地扩展包，依次执行以下两个独立演练。它们都只在禁用外网的临时容器内创建专用业务库。
+
+```bash
+export PGACTIVE_BUNDLE=/path/to/pgactive-test.tgz
+make managed-test PGMMS_SCENARIO=daemon
+make native-test
+```
+
+- [常驻恢复](../../docs/acceptance/daemon.md)在旧结构写入和传输槽丢失后启动一次 `managed.sh run`，让新组第三个实例第一次初始化失败。检查同一个控制器能否自动续跑、保留前两个实例、恢复六向并正常停止。
+- [原生回放检查](../../docs/acceptance/native.md)先让两个业务库用 pgactive 相互复制，再确认 `doctor` 和 `init` 都拒绝叠加写入。业务库注册后再安装 pgactive 时，开发版 `status` 也会返回非零。应保留原路径并安排受控切换，不能在业务库上直接叠加新路径。
+
 ## 可选的 pgactive 断线补丁
 
 仅用于 2.1.10 对应提交的源码副本。补丁针对连接断开后仍向操作系统登记旧文件描述符的问题。它保留 pgactive 的异常退出与后台重连机制。它不会延长超时、关闭刷盘或阻止连接断开。未在已运行的实例上替换动态库。

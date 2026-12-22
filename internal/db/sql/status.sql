@@ -2,7 +2,8 @@ BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL search_path = pg_catalog, pg_temp;
 SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname='pgmms'
     AND obj_description(oid,'pg_namespace')='PGMultiMasterSync/v1'
-    AND pg_get_userbyid(nspowner)=current_user) AS installed \gset
+    AND pg_get_userbyid(nspowner)=current_user) AS installed,
+    NOT EXISTS (SELECT FROM pg_extension WHERE extname='pgactive') AS no_direct_pgactive \gset
 \if :installed
 SELECT to_regclass('pgmms.receipts') IS NOT NULL AS has_receipts \gset
 \if :has_receipts
@@ -94,8 +95,9 @@ tracked AS (
     LEFT JOIN pg_namespace n ON n.oid=c.relnamespace
 )
 SELECT json_build_object(
-    'ok',coalesce((SELECT bool_and(healthy) FROM tracked),false) AND :conflicts=0 AND :waiting=0 AND :invalid_values=0 AND :'history_ok'::boolean
+    'ok',:'no_direct_pgactive'::boolean AND coalesce((SELECT bool_and(healthy) FROM tracked),false) AND :conflicts=0 AND :waiting=0 AND :invalid_values=0 AND :'history_ok'::boolean
         AND :'identity_ok'::boolean AND :'migrations_ok'::boolean AND :'local_state'='active',
+    'no_direct_pgactive',:'no_direct_pgactive'::boolean,
     'local_state',:'local_state','identity_ok',:'identity_ok'::boolean,'generation',:generation,
     'ddl_revision',:ddl_revision,'migrations_ok',:'migrations_ok'::boolean,
     'unrepresentable',:invalid_values,'staged',:'proposals'::json,'conversion_holds',:conversions,
@@ -109,7 +111,7 @@ SELECT json_build_object(
     'events',(SELECT count(*) FROM pgmms.outbox)
 ) FROM pgmms.node WHERE singleton;
 \else
-SELECT json_build_object('ok',false,'database',current_database(),
+SELECT json_build_object('ok',false,'database',current_database(),'no_direct_pgactive',:'no_direct_pgactive'::boolean,
     'message','No installation for this role. Check the database and owner, or run pgmms init.');
 \endif
 COMMIT;
