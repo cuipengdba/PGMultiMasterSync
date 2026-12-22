@@ -41,6 +41,19 @@ reconnect-test:
 	  --mount "type=bind,source=$(CURDIR)/tests/reconnect.sh,target=/opt/reconnect.sh,readonly" \
 	  --entrypoint bash $(PG_IMAGE) -ec 'bash -n /opt/reconnect.sh && exec timeout 480s bash /opt/reconnect.sh'
 
+.PHONY: alert-test
+alert-test:
+	test -n "$(PGMMS_PACKAGE)" && test -f "$(PGMMS_PACKAGE)" && test -n "$(ALERT_TOOLS)"
+	mkdir -p bin
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/alert-receiver ./tests/alert-receiver.go
+	docker run --rm --platform linux/amd64 --network none --user postgres --read-only \
+	  --cpus=2 --memory=1g --pids-limit=192 --tmpfs /tmp:rw,exec,size=650m,mode=1777 \
+	  --mount "type=bind,source=$(abspath $(PGMMS_PACKAGE)),target=/input/package.tgz,readonly" \
+	  --mount "type=bind,source=$(CURDIR)/tests/alerting.sh,target=/input/alerting.sh,readonly" \
+	  --mount "type=bind,source=$(CURDIR)/bin/alert-receiver,target=/tools/alert-receiver,readonly" \
+	  $(foreach tool,prometheus promtool node_exporter alertmanager,--mount "type=bind,source=$(abspath $(ALERT_TOOLS))/$(tool),target=/tools/$(tool),readonly") \
+	  --entrypoint bash $(PG_IMAGE) -ec 'exec timeout 360s bash /input/alerting.sh'
+
 .PHONY: package
 package:
 	bash scripts/package.sh

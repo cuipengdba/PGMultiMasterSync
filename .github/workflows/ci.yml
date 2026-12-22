@@ -18,6 +18,7 @@ jobs:
           bash -n deploy/pgactive/managed.sh
           bash -n tests/network.sh
           bash -n tests/replay.sh
+          bash -n tests/alerting.sh
           bash -n scripts/verify-package.sh
           python3 -B tests/network-checks.py
       - run: make test integration

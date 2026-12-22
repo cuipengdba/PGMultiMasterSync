@@ -38,6 +38,7 @@
 - [开发版第五轮中断](acceptance/three-guests.md#开发版第五轮中断)保留退出时间、各连接耗时、I/O 等待与重试结果。
 - [独立传输实例实验](../deploy/pgactive/README.md#本轮结果与边界)记录六向 pgactive 复制、T01 容器内停库追赶与 T02 复制槽失效后的补传。[托管恢复记录](acceptance/managed.md)列出自动重建、切回及中断恢复的证据与限制。
 - [只读巡检](MONITOR.md)的[发布包回归](../tests/monitor.sh)核对多事件事务、单方向积压、离线成员、冲突、缺包和指标文件更新。另见[容量与验证范围](CAPACITY.md)。
+- [本地通知测试](../tests/alerting.sh)使用 [70c2220](https://github.com/cuipengdba/PGMultiMasterSync/commit/70c22203368d1af219f5976bd84acda979c09369) 开发包，在无外网容器中验证归档目录消失和采集文件缺失。两轮均收到告警及对应恢复通知。操作步骤见[监控文档](MONITOR.md)。
 - [传输实例关停回归](acceptance/managed-stop.md)覆盖首个请求阻塞、两个代次、重试和错误身份。正在运行的持续验收仍使用原始启动提交。
 - [第 37 轮控制器超时](acceptance/soak-recovery.md)后，原组补齐 B 和 C 各缺的 1 份事务，三端一致。新组从零计时。
 - [托管故障与持续运行](SOAK.md)先核对断网期间写入、恢复与原代次重启，再单独计时。完整通过前不计作 72 小时验收。

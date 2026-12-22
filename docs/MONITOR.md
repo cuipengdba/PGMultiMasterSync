@@ -51,3 +51,17 @@ sudo systemctl enable --now pgmms-monitor.timer
 ```
 
 采集脚本先写临时文件、核对格式，再原子替换 `pgmms.prom`。告警时仍保存本轮数据并返回 1，systemd 会记录失败。无有效报告时保留旧文件。将 [node_exporter 的 textfile 目录](https://github.com/prometheus/node_exporter#textfile-collector) 指向该目录。按实际抓取任务名调整[告警示例](../deploy/monitor/alerts.yml)中的 `pgmms`，检查[告警规则](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)后再加载。示例中的等待时间是起点，需结合写入频率调整。必须监控采样时间过旧和指标消失，避免把旧结果误作当前状态。
+
+## 本地验证告警与恢复
+
+在 Linux amd64 源码目录执行。准备好 Go、Docker、已校验的安装包，以及目录中同名的四个 Linux amd64 可执行文件 `prometheus`、`promtool`、`node_exporter` 和 `alertmanager`。只使用可信的测试工具，确保容器中的 `postgres` 用户可以读取包并执行这些工具。
+
+```bash
+make alert-test PGMMS_PACKAGE=/path/to/package.tar.gz ALERT_TOOLS=/path/to/tools
+```
+
+测试在禁用外部网络的临时容器内创建两个 PostgreSQL 18 数据库，使用包内的程序、采集脚本和告警规则。先核对 Prometheus 成功抓取正常样本，再临时移走空归档目录。采集脚本应返回 1，并发布异常样本。收到 `PGMMSArchiveUnavailable` 通知后才还原目录。再次采集必须恢复正常，本地 webhook 要收到同一指纹的恢复通知。
+
+第二轮保留 node_exporter 进程，移走指标文件。这时抓取目标的 `up` 仍为 1。测试按包内规则等待两分钟，检查 `PGMMSSampleUnavailable` 是否送达，重新采集后核对恢复通知。两个场景都只用回环地址，不联系值班人员。生产环境还需单独核对定时器、访问权限和通知路由。
+
+2026-12-22 UTC 使用 [70c2220](https://github.com/cuipengdba/PGMultiMasterSync/commit/70c22203368d1af219f5976bd84acda979c09369) 开发包测试。PostgreSQL 18.7、node_exporter 1.12.1、Prometheus 3.13.5 和 Alertmanager 0.35.1 的两轮回归均通过。移走指标文件后，两轮均在约 123 秒后收到告警。测试按告警名、任务和实例分组，每条通知只核对一个告警。关闭恢复通知做对照时，即使正常指标已经恢复，测试仍按预期超时并返回 1。

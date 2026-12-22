@@ -47,3 +47,17 @@ sudo systemctl enable --now pgmms-monitor.timer
 ```
 
 The collector validates a temporary file before atomically replacing `pgmms.prom`. It publishes alerts even on exit 1, which systemd records as a failure. Invalid samples leave the last file in place. Set [node_exporter's textfile directory](https://github.com/prometheus/node_exporter#textfile-collector) to this path. Adapt the `pgmms` scrape job name and wait times in the [example rules](../../deploy/monitor/alerts.yml), then validate the [alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/) before loading them. Always check for stale or missing samples.
+
+## Test alert delivery and recovery locally
+
+From a source checkout on Linux amd64, use Go, Docker, a verified package and a directory containing trusted Linux amd64 executables named `prometheus`, `promtool`, `node_exporter` and `alertmanager`. The container's `postgres` user needs read access to the package and permission to execute the tools.
+
+```bash
+make alert-test PGMMS_PACKAGE=/path/to/package.tar.gz ALERT_TOOLS=/path/to/tools
+```
+
+The test creates two PostgreSQL 18 databases in a disposable container with external networking disabled. It uses the binaries, collector and rules from the package. After Prometheus reads a healthy sample, the test moves an empty archive directory aside. The collector must exit 1 and publish the failed sample. The test waits for a local webhook to receive `PGMMSArchiveUnavailable`, restores the directory and checks for a healthy sample and a resolution with the same fingerprint.
+
+The second case removes the metrics file while node_exporter is running. The target still reports `up=1`. The test waits for the two-minute interval in the packaged rule, checks for `PGMMSSampleUnavailable`, collects a fresh sample and verifies the resolution. All listeners use loopback. No one is paged. Check timers, access permissions and notification routing separately in your deployment.
+
+Two runs passed on 2026-12-22 UTC using the [70c2220](https://github.com/cuipengdba/PGMultiMasterSync/commit/70c22203368d1af219f5976bd84acda979c09369) development package with PostgreSQL 18.7, node_exporter 1.12.1, Prometheus 3.13.5 and Alertmanager 0.35.1. In both runs the missing-sample notification arrived about 123 seconds after file removal. The test groups notifications by alert name, job and instance and expects one alert per message. With resolution notifications disabled, the test timed out and exited 1 as expected even though the metrics returned to normal.
