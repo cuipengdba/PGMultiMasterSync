@@ -37,7 +37,7 @@ An idle exchange reads each node once. It skips application locks and empty writ
 
 If v0.4.0 reports missing transaction history, preserve all databases and archives and pause joins and decisions. A snapshot can mistake a previously sealed transaction for new work when the original packet is missing. In a disposable test, the founder had batches 1 and 2. Removing the first and joining C left both A and C with batches 2 and 3. Sync refused to proceed.
 
-The v0.5 development build checks continuity before issuing invitations and before sealing transactions for snapshots, transfer or decisions. Snapshot creation also verifies packet digests and identifiers. A failed check rolls back ticket redemption. This protects against spreading a known gap. Archive recovery and baseline repair are still pending. See the [test record](../acceptance/history-gap.md).
+Version 0.5.0 checks continuity before issuing invitations and before sealing transactions for snapshots, transfer or decisions. Snapshot creation also verifies packet digests and identifiers. A failed check rolls back ticket redemption. [Local archives](ARCHIVE.md) can restore lost packets with surviving receipts. Baseline repair is still pending. See the [test record](../acceptance/history-gap.md).
 
 ## Which changes can merge
 
@@ -47,7 +47,7 @@ Reusing a key after deletion or choosing a whole row in a decision establishes a
 
 ## Manual decisions
 
-New groups install the handlers automatically. Test upgrades from v0.3.0 or an earlier development build on isolated copies. Pause writers, finish sync with the old build and verify matching data and row versions with no unresolved transactions. Stop old workers and back up all databases. Run the same new binary's `init` on each database with its original label and a registered table. The migration locks registered tables, sets an initial boundary at each existing row clock and preserves identities and audit records. The new binary refuses exchanges with databases missing this migration. Resume replication and writes only after every node is upgraded. Keep old workers stopped.
+New groups install the handlers automatically. For v0.5.0, follow the [receipt migration and backfill instructions](ARCHIVE.md#upgrade-from-v040). Test upgrades from v0.3.0 or an earlier development build on isolated copies. Pause writers, finish sync with the old build and verify matching data and row versions with no unresolved transactions. Stop old workers and back up all databases. Run the same new binary's `init` on each database with its original label and a registered table. The migration locks registered tables, sets an initial boundary at each existing row clock and preserves identities and audit records. The new binary refuses exchanges with databases missing this migration. Resume replication and writes only after every node is upgraded. Keep old workers stopped.
 
 Run `pgmms conflicts --db @a` on the founder. The list omits keys and row images. An eligible case has two different writers, one event per transaction and identical parents and old row. Wait for any missing predecessor. Known third contenders or multi-event transactions require further review.
 

@@ -9,5 +9,7 @@
 *.pem
 *.key
 .pgpass
+*.pgmms
+.pending-*
 .idea/
 .vscode/

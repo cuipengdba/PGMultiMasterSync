@@ -14,6 +14,7 @@ SELECT jsonb_build_object(
     'pending',EXISTS(SELECT FROM pgmms.outbox e WHERE e.entity_id IS NOT NULL
         AND NOT EXISTS (SELECT FROM pgmms.packets p WHERE p.origin=node_id AND p.tx=e.txid::text)),
     'contiguous',NOT EXISTS(SELECT FROM spans WHERE n<>last)
+        AND pgmms.receipts_match()
         AND coalesce((SELECT last FROM spans WHERE origin=node_id),0)=next_batch-1,
     'received',coalesce((SELECT jsonb_object_agg(origin::text,last) FROM spans WHERE origin<>node_id),'{}'::jsonb),
     'unresolved',(SELECT count(*) FROM pgmms.packets WHERE state<>'applied'))

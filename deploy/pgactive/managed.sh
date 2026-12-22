@@ -144,6 +144,7 @@ checkpoint(){
               (SELECT encode(sha256(convert_to(coalesce(string_agg(origin::text||'/'||batch||'/'||digest,',' ORDER BY origin,batch),''),'UTF8')),'hex') FROM pgmms.packets)
           FROM pgmms.node,pgmms.mesh
           WHERE (SELECT count(*) FROM pgmms.members WHERE state='active')=3
+            AND pgmms.receipts_match()
             AND NOT EXISTS (SELECT FROM pgmms.packets WHERE state<>'applied' OR digest<>pgmms.digest(body)
               OR body->>'origin' IS DISTINCT FROM origin::text OR body->>'batch' IS DISTINCT FROM batch::text
               OR body->>'tx' IS DISTINCT FROM tx OR body->>'group' IS DISTINCT FROM group_id::text)")

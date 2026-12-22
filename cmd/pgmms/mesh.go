@@ -6,6 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -20,15 +22,18 @@ func network(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	local := f.String("db", "", "local database")
-	var peer, label string
+	var peer, label, directory string
 	if args[0] == "join" {
 		f.StringVar(&peer, "from", "", "source database")
 		f.StringVar(&label, "node", "", "new member name")
 	} else if args[0] == "sync" {
 		f.StringVar(&peer, "peer", "", "peer database")
+	} else if args[0] == "archive" {
+		f.StringVar(&directory, "dir", os.Getenv("PGMMS_ARCHIVE"), "private archive directory")
 	}
 	if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || !endpoint(*local) ||
-		(args[0] != "invite" && (!endpoint(peer) || peer == *local)) || (args[0] == "join" && !nodeName.MatchString(label)) {
+		((args[0] == "join" || args[0] == "sync") && (!endpoint(peer) || peer == *local)) ||
+		(args[0] == "archive" && !filepath.IsAbs(directory)) || (args[0] == "join" && !nodeName.MatchString(label)) {
 		if err == flag.ErrHelp {
 			fmt.Fprintln(stdout, help)
 			return 0
@@ -40,6 +45,12 @@ func network(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	defer cancel()
 	var err error
 	switch args[0] {
+	case "archive":
+		var report db.ArchiveReport
+		report, err = db.Archive(ctx, *local, directory)
+		if err == nil && json.NewEncoder(stdout).Encode(report) != nil {
+			return 1
+		}
 	case "invite":
 		var token string
 		token, err = db.Invite(ctx, *local)

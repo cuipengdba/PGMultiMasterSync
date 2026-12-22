@@ -1,10 +1,12 @@
 # 独立 pgactive 传输实验
 
-**v0.4.0 隔离测试预览。** Linux 上先按[同步指南](../../docs/SYNC.md#三个独立-postgresql-服务)建立三个业务节点。业务库不得安装 pgactive。托管模式和自行部署模式二选一。每个业务组只运行一个控制进程。
+**v0.5.0 隔离测试预览。** Linux 上先按[同步指南](../../docs/SYNC.md#三个独立-postgresql-服务)建立三个业务节点。业务库不得安装 pgactive。托管模式和自行部署模式二选一。每个业务组只运行一个控制进程。
 
 ## 托管模式
 
-一台 Linux 控制机为 A、B、C 各创建一个独立 PG18 数据目录。三个传输实例只通过本机 Unix 套接字连接，使用专用系统账号和 peer 认证。控制机需要 PostgreSQL 18.7、pgactive 2.1.10、Bash、flock、GNU coreutils 和 v0.4.0 的 `pgmms`。发布包包含托管脚本，扩展需要单独安装。将同一套 PostgreSQL 命令放在 PATH 前端。不要用 root 运行或配置指向业务数据目录的路径。
+已有 v0.4.0 组请先[升级并安装回执表](../../docs/ARCHIVE.md#从-v040-升级)。需要归档时，将 `PGMMS_ARCHIVE` 设为控制账号独占的 0700 目录，放在传输目录之外。控制器会将这个设置传给直传和 pgactive 同步进程。已知缺包无法从归档恢复时，控制器不会切换到新一代。见[WAL 清理与缺包同时发生的试验](../../docs/acceptance/archive.md)。
+
+一台 Linux 控制机为 A、B、C 各创建一个独立 PG18 数据目录。三个传输实例只通过本机 Unix 套接字连接，使用专用系统账号和 peer 认证。控制机需要 PostgreSQL 18.7、pgactive 2.1.10、Bash、flock、GNU coreutils 和 v0.5.0 的 `pgmms`。发布包包含托管脚本，扩展需要单独安装。将同一套 PostgreSQL 命令放在 PATH 前端。不要用 root 运行或配置指向业务数据目录的路径。
 
 配置[三个 libpq 服务](../../configs/pg_service.conf.example)和权限为 0600 的密码文件。保留服务别名 `pgmms_ta`、`pgmms_tb`、`pgmms_tc` 给控制器。默认业务服务为 `@a,@b,@c`。自定义时设置 `PGMMS_PEERS`，创建邀请的节点排第一。不要设置 `PGSERVICE` 或 `PGHOSTADDR`。先停止旧的同步轮询进程，确保控制机的本地文件系统有足够空间保存新旧两组日志。
 

@@ -1,14 +1,30 @@
 #!/usr/bin/env bash
-# Real PG18 + pgactive fault exercise. Only the disposable offline container.
+# Disposable container or three empty, dedicated databases. In lab mode
+# only the test's new socket-only transport instances are started/stopped.
 set -euo pipefail
+trap 'echo "managed test failed line=$LINENO caller=${BASH_LINENO[0]:-main}" >&2' ERR
 umask 077
-[[ -f /.dockerenv && $(id -un) == postgres && $(ls /sys/class/net) == lo ]] || exit 64
-export PATH=/usr/lib/postgresql/18/bin:$PATH LC_ALL=C TZ=UTC
-root=$(mktemp -d /tmp/managed.XXXXXXXX)
+export LC_ALL=C TZ=UTC PGCONNECT_TIMEOUT=5 PGMMS_PEERS=@a,@b,@c
+manager=$(cd "$(dirname "$0")/../deploy/pgactive" && pwd -P)/managed.sh
+lab=false
+if [[ ${1:-} == --lab ]]; then
+    [[ $# == 1 && $EUID != 0 && ${CASE_DATABASE:-} =~ ^pgmms_recovery_[a-z0-9]{1,16}$ ]]
+    [[ -O . && $(stat -c %a .) == 700 && ${PGMMS:-} == /* && -x $PGMMS ]]
+    [[ ${PGSERVICEFILE:-} == /* && -r $PGSERVICEFILE && ${PGPASSFILE:-} == /* && -r $PGPASSFILE ]]
+    [[ -z ${PGHOSTADDR:-} && -z ${PGSERVICE:-} && -z ${PGDATA:-} ]]
+    lab=true
+    root=$(mktemp -d "$PWD/t02.XXXXXXXX")
+    echo "isolated test directory=${root##*/}"
+else
+    [[ $# == 0 && -f /.dockerenv && $(id -un) == postgres && $(ls /sys/class/net) == lo ]] || exit 64
+    export PATH=/usr/lib/postgresql/18/bin:$PATH
+    root=$(mktemp -d /tmp/managed.XXXXXXXX)
+    export PGSERVICEFILE=$root/services PGUSER=postgres
+fi
 cd "$root"
-export PGSERVICEFILE=$root/services PGUSER=postgres PGCONNECT_TIMEOUT=4
 export PGMMS=${PGMMS:-/opt/pgmms}
-manager=/code/deploy/pgactive/managed.sh
+export PGMMS_ARCHIVE="$root/vault"
+mkdir -m 700 "$PGMMS_ARCHIVE"
 base=$root/state
 once(){ bash "$manager" once "$base"; }
 sql(){ psql -XqAtw -v ON_ERROR_STOP=1 -d "service=$1" -c "$2"; }
@@ -20,6 +36,10 @@ cleanup(){
     rc=$?
     trap - EXIT
     set +e
+    if $lab; then
+        if [[ -f $base/state ]]; then bash "$manager" stop "$base" || rc=1; fi
+        exit "$rc"
+    fi
     for d in "$base"/g*/t? a b c; do
         if [[ -e $d/postmaster.pid ]]; then pg_ctl -D "$d" -m immediate -w stop >/dev/null || rc=1; fi
         if ((rc)) && [[ -e $d.log ]]; then grep -E 'ERROR|FATAL|PANIC' "$d.log" | cut -c1-160 | tail -4; fi
@@ -42,12 +62,23 @@ assert_same(){
         [[ $(sql "$n" 'SELECT count(*)=3 AND bool_and(first=1 AND n=last) FROM
             (SELECT origin,min(batch) AS first,max(batch) AS last,count(*) AS n FROM pgmms.packets GROUP BY origin) p') == t ]]
         snapshot=$result
+        [[ $(sql "$n" 'SELECT pgmms.receipts_match()') == t ]]
         echo "guest=$n packets=${result#*|0|}"
     done
     [[ $(business) == "$identity" ]]
 }
 port=17301
+seen=' '
 for n in a b c; do
+    if $lab; then
+        id=$(sql "$n" "SELECT system_identifier FROM pg_control_system()
+           WHERE current_database()='$CASE_DATABASE' AND to_regnamespace('pgmms') IS NULL
+           AND NOT EXISTS(SELECT FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind IN ('r','p','v','m','f','S'))")
+        [[ $id =~ ^[0-9]+$ && $seen != *" $id "* ]]
+        seen+="$id "
+        echo "node=$n cluster=$id"
+        continue
+    fi
     initdb --no-locale -E UTF8 --auth-local=peer --auth-host=reject -D "$n" >/dev/null
     printf "listen_addresses=''\nunix_socket_directories='%s'\nport=%s\nshared_buffers='24MB'\n" "$root" "$port" >>"$n/postgresql.conf"
     printf '[%s]\nhost=%s\nport=%s\ndbname=postgres\nuser=postgres\n' "$n" "$root" "$port" >>"$PGSERVICEFILE"
@@ -60,7 +91,7 @@ sql a 'CREATE TABLE items(id integer PRIMARY KEY,note text)'
 "$PGMMS" invite --db @a | "$PGMMS" join --db @c --node C --from @a
 identity=$(business)
 echo "$identity"
-reject bash "$manager" once "$root/a"
+if ! $lab; then reject bash "$manager" once "$root/a"; fi
 mkdir -m 700 "$base"
 reject flock "$base" bash "$manager" once "$base"
 once
@@ -72,17 +103,29 @@ sql c "INSERT INTO items VALUES(3,'c'),(4,'remove')"
 report=$(once)
 [[ $(grep -o '"path":"pgactive"' <<<"$report" | wc -l) == 6 ]]
 assert_same '1=a,2=b,3=c,4=remove'
+[[ $(find vault -name '*.pgmms' |wc -l) == 3 ]]
+[[ $(grep -o '"archived":1' <<<"$report" |wc -l) == 6 ]]
 echo 'PASS: protected business directories, exclusive controller, pinned services and six directions'
 
 # Let A and B make progress without C, then let C write in isolation.
-stop c
+if ! $lab; then stop c; fi
 stop "$base/g1/tc"
 sql a "INSERT INTO items VALUES(10,'A')"
 sql b "INSERT INTO items VALUES(11,'B')"
-reject once
+if $lab; then
+    # C stays writable but is disconnected from both peers. Only the
+    # dedicated TC is stopped. No business service or firewall is changed.
+    "$PGMMS" run --once --peers @a,@b
+else
+    reject once
+fi
 [[ $(sql a 'SELECT count(*) FROM items') == 6 && $(sql b 'SELECT count(*) FROM items') == 6 ]]
-start c
+if ! $lab; then start c; fi
 [[ $(sql c 'SELECT count(*) FROM items') == 4 ]]
+[[ $(relay 1 17401 "SELECT system_identifier FROM pg_control_system()
+    WHERE current_setting('data_directory')='$base/g1/ta'
+    AND current_setting('listen_addresses')='' AND inet_server_addr() IS NULL
+    AND to_regnamespace('pgmms') IS NULL") == "$(cat "$base/g1/ta.pgid")" ]]
 relay 1 17401 "ALTER SYSTEM SET max_slot_wal_keep_size='16MB'"
 relay 1 17401 'SELECT pg_reload_conf()'
 for _ in {1..50}; do
@@ -100,13 +143,27 @@ done
 relay 1 17401 "SELECT slot_name,wal_status,invalidation_reason FROM pg_replication_slots WHERE plugin='pgactive'"
 sql a "UPDATE items SET note='ax' WHERE id=1"
 sql c "INSERT INTO items VALUES(12,'C'); UPDATE items SET note='cx' WHERE id=3; DELETE FROM items WHERE id=4"
+# Lose C's first sealed source packet as well as the transport WAL.
+# Without proof, no new generation, reassignment or partial replay.
+hash=$(sql c "SELECT digest FROM pgmms.packets WHERE origin=(SELECT node_id FROM pgmms.node) AND batch=1")
+[[ $hash =~ ^[a-f0-9]{64}$ ]]
+mv "vault/$hash.pgmms" original
+sql c 'DELETE FROM pgmms.packets WHERE origin=(SELECT node_id FROM pgmms.node) AND batch=1'
+if once >gap.json 2>&1; then exit 1; fi
+grep -q '"reason":"archive-unavailable"' gap.json
+[[ $(cat "$base/state") == 'pgmms-v1 active 1' && ! -e $base/g2 ]]
+[[ $(sql c 'SELECT next_batch FROM pgmms.mesh') == 2 ]]
+[[ $(sql c 'SELECT count(*) FROM pgmms.packets WHERE origin=(SELECT node_id FROM pgmms.node)') == 0 ]]
+mv original "vault/$hash.pgmms"
+echo 'PASS: missing packet plus WAL loss blocked relay replacement until archive returned'
 # Inject failure between the first and second new clusters. The controller
 # should already have drained the business histories and fenced generation 1.
 mkdir fault
 cat >fault/initdb <<'SH'
 #!/usr/bin/env bash
 if [[ $* == *'/g2/tb'* ]]; then exit 79; fi
-exec /usr/lib/postgresql/18/bin/initdb "$@"
+export PATH=${PATH#*:}
+exec initdb "$@"
 SH
 chmod 700 fault/initdb
 rc=0
@@ -114,6 +171,7 @@ PATH="$root/fault:$PATH" once >interrupted.log || rc=$?
 cat interrupted.log
 [[ $rc == 79 && $(cat "$base/state") == 'pgmms-v1 building 2' ]]
 grep -q '"path":"direct"' interrupted.log
+grep -q '"restored":1' interrupted.log
 old_candidate=$(cat "$base/g2/ta.pgid")
 assert_same '1=ax,2=b,3=cx,10=A,11=B,12=C'
 for n in ta tb tc; do
@@ -152,6 +210,17 @@ assert_same '1=ax,2=b,3=cx,10=A,11=B,12=C,13=switch,14=retry,15=newA,16=newB,17=
 idle=$(once)
 [[ $(grep -o '"transactions":0' <<<"$idle" | wc -l) == 6 ]]
 echo 'PASS: resumed generation 2, verified in-flight write, six pgactive paths, idle replay and stable business identities'
+if $lab; then
+    echo "$report"
+    for p in 17401 17402 17403; do
+        [[ $(relay 2 "$p" "SELECT count(*) FROM pg_replication_slots WHERE plugin='pgactive' AND active AND wal_status<>'lost'") == 2 ]]
+    done
+    [[ $(find vault -name '*.pgmms' |wc -l) == 12 ]]
+    bash "$manager" stop "$base"
+    for n in ta tb tc; do [[ ! -e $base/g2/$n/postmaster.pid ]]; done
+    echo 'PASS: six active slots and twelve archive objects verified, test transports stopped'
+    exit 0
+fi
 
 # A decision is an ordinary coordinator batch, including on a replacement
 # relay group. No direct bypass, recapture or second generation change.

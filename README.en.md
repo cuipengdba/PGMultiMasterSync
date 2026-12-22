@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-[![Version](https://img.shields.io/badge/version-v0.4.0-blue)](CHANGELOG.en.md)
+[![Version](https://img.shields.io/badge/version-v0.5.0-blue)](CHANGELOG.en.md)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.7+-336791)](docs/en/README.md)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8)](go.mod)
 [![CI](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml/badge.svg)](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml)
@@ -11,7 +11,7 @@
 
 [Downloads](https://github.com/cuipengdba/PGMultiMasterSync/releases) · [Documentation](docs/en/README.md) · [Roadmap](ROADMAP.en.md)
 
-## [v0.4.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.4.0) · Conflict resolution preview
+## [v0.5.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.5.0) · Archive and recovery preview
 
 Write independently to three PostgreSQL databases. One Linux controller manages three local pgactive relay instances. If a business database goes offline, the other two can exchange changes directly. Once the original database returns, the controller replays missing transactions. Use isolated test databases. The 72-hour test is still outstanding.
 
@@ -29,11 +29,15 @@ The controller can rebuild relay clusters after confirmed WAL removal if the mem
 
 ## Concurrent writes to a row
 
-> **v0.4.0 advisory**　If the worker reports missing transaction history, pause joins and decisions and preserve all databases. Joining with a gap can renumber an old transaction. The [development guard](docs/en/SYNC.md#history-gaps) blocks this path. Automatic archive recovery is still pending.
+> **v0.4.0 advisory**　If the worker reports missing transaction history, pause joins and decisions and preserve all databases. Joining with a gap can renumber an old transaction. See the [reproduction](docs/en/SYNC.md#history-gaps).
 
 Disjoint edits can merge. The [history checks](docs/en/SYNC.md#which-changes-can-merge) protect deliberate reversions, reused keys and whole-row decisions from late writes. Run `pgmms conflicts --db @a` to inspect quarantined transactions.
 
-For two single-event writes with a shared base, the founder can select one complete row version. Peers receive that decision through replication. Multi-event transactions and known three-way conflicts stay quarantined. Read the [upgrade and review steps](docs/en/SYNC.md#manual-decisions) before changing an existing group.
+For two single-event writes with a shared base, the founder can select one complete row version. Peers receive that decision through replication. Multi-event transactions and known three-way conflicts stay quarantined. Read the [upgrade instructions](docs/en/ARCHIVE.md#upgrade-from-v040) before changing an existing group.
+
+## Recovering missing transactions
+
+Set `PGMMS_ARCHIVE` to a private directory to [archive packets before transfer](docs/en/ARCHIVE.md). Sync restores a missing packet when its original bytes match the local receipt. Existing groups need a migration and backfill. Incomplete evidence blocks repair.
 
 ## Quick start
 

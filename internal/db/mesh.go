@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -17,7 +18,7 @@ func script(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, part := range []string{"mesh", "version", "apply", "decision", "bootstrap", "check_history"} {
+	for _, part := range []string{"mesh", "version", "apply", "decision", "bootstrap", "receipts", "check_history"} {
 		marker := []byte("-- include " + part + ".sql")
 		if bytes.Contains(b, marker) {
 			src, e := queries.ReadFile("sql/" + part + ".sql")
@@ -70,9 +71,9 @@ SET LOCAL row_security=off;
 SET LOCAL client_min_messages=warning;
 `)
 	switch action {
-	case "invite", "snapshot", "hello", "export", "receive", "conflicts", "resolve":
+	case "invite", "snapshot", "hello", "export", "receive", "conflicts", "resolve", "archive", "missing", "restore":
 		// Refuse old handlers before redeeming an invitation or moving data.
-		sql.WriteString("SELECT barrier, edits FROM pgmms.versions LIMIT 0;\n")
+		sql.WriteString("SELECT barrier, edits FROM pgmms.versions,pgmms.receipts LIMIT 0;\n")
 	}
 	if action == "pull" {
 		// Polling passes only the group, origin and batch range. Bind a single
@@ -160,6 +161,7 @@ type hello struct {
 	Pending                            *bool
 	Contiguous                         bool
 	Unresolved                         int
+	restored                           int
 }
 
 // Validate membership even if there is no payload to send. The founder
@@ -186,14 +188,16 @@ type delivery struct {
 	Transactions   int64  `json:"transactions"`
 	RelayPolls     int    `json:"relay_polls,omitempty"`
 	PublishRetries int    `json:"publish_retries,omitempty"`
+	Archived       int64  `json:"archived,omitempty"`
 }
 type Result struct {
 	OK         bool       `json:"ok"`
+	Restored   int        `json:"restored,omitempty"`
 	Links      []delivery `json:"links"`
 	Unresolved int        `json:"unresolved"`
 }
 
-func inspect(ctx context.Context, database string) (hello, error) {
+func inspect(ctx context.Context, database string, store *packetStore) (hello, error) {
 	data, err := exchange(ctx, database, "hello", nil, nil)
 	if err != nil {
 		return hello{}, err
@@ -202,16 +206,34 @@ func inspect(ctx context.Context, database string) (hello, error) {
 	if json.Unmarshal(data, &h) != nil || h.Group == "" || h.Node == "" || h.Manifest == "" {
 		return h, errors.New("invalid peer identity")
 	}
-	if !h.Contiguous || h.Through < 0 || h.Pending == nil || h.Received == nil {
-		return h, errors.New("missing transaction history or incomplete inventory")
+	if h.Through < 0 || h.Pending == nil || h.Received == nil {
+		return h, errHistory
 	}
 	if !h.Active[h.Node] || !h.Active[h.Coordinator] {
 		return h, errors.New("inactive node or coordinator")
 	}
+	if !h.Contiguous {
+		if store == nil {
+			return h, errHistory
+		}
+		n, err := store.restore(ctx, database, h)
+		if err != nil {
+			return h, err
+		}
+		fresh, err := inspect(ctx, database, nil)
+		if err != nil {
+			return h, err
+		}
+		if fresh.Group != h.Group || fresh.Node != h.Node || fresh.Manifest != h.Manifest {
+			return h, errHistory
+		}
+		fresh.restored = n
+		return fresh, nil
+	}
 	return h, nil
 }
 
-func deliver(ctx context.Context, from, to string, source, target hello, pair RelayPair) (delivery, error) {
+func deliver(ctx context.Context, from, to string, source, target hello, pair RelayPair, store *packetStore) (delivery, error) {
 	d := delivery{Source: source.Node, Target: target.Node, unresolved: target.Unresolved}
 	if source.Node == target.Node || source.Group != target.Group || source.Manifest != target.Manifest || source.Coordinator != target.Coordinator || !source.Active[target.Node] || !target.Active[source.Node] {
 		return d, errors.New("peer identity, group or schema mismatch")
@@ -251,6 +273,12 @@ func deliver(ctx context.Context, from, to string, source, target hello, pair Re
 			}
 		}
 		if len(block.Packets) > 0 {
+			if store != nil {
+				if err := store.save(ctx, block.Packets, source.Group, source.Node, start); err != nil {
+					return d, err
+				}
+				d.Archived += int64(len(block.Packets))
+			}
 			var path string
 			data, path, err = d.route(ctx, pair, data)
 			if err != nil {
@@ -288,19 +316,29 @@ func Sync(ctx context.Context, left, right string) (Result, error) {
 
 func SyncVia(ctx context.Context, left, right string, pair RelayPair) (Result, error) {
 	var result Result
-	a, err := inspect(ctx, left)
+	var store *packetStore
+	if path, configured := os.LookupEnv("PGMMS_ARCHIVE"); configured {
+		var err error
+		store, err = openStore(path)
+		if err != nil {
+			return result, err
+		}
+		defer store.Close()
+	}
+	a, err := inspect(ctx, left, store)
 	if err != nil {
 		return result, err
 	}
-	b, err := inspect(ctx, right)
+	b, err := inspect(ctx, right, store)
 	if err != nil {
 		return result, err
 	}
-	forward, err := deliver(ctx, left, right, a, b, pair)
+	result.Restored = a.restored + b.restored
+	forward, err := deliver(ctx, left, right, a, b, pair, store)
 	if err != nil {
 		return result, err
 	}
-	reverse, err := deliver(ctx, right, left, b, a, RelayPair{pair.Receiver, pair.Sender})
+	reverse, err := deliver(ctx, right, left, b, a, RelayPair{pair.Receiver, pair.Sender}, store)
 	if err != nil {
 		return result, err
 	}

@@ -1,0 +1,43 @@
+# Local transaction archives
+
+[Home](../../README.en.md) · [中文](../ARCHIVE.md) · [Sync guide](SYNC.md) · [Recovery results](../acceptance/archive.md)
+
+Version 0.5.0 can save each sealed packet before delivery. If a database later loses a packet but retains its local receipt, the next sync can restore that packet without replaying the business transaction.
+
+## Setup
+
+Use a dedicated directory for each group on the Linux controller, owned by the controller account. The filesystem must support hard links and directory sync. Keep the directory separate from database and relay storage. Archives contain complete business data and decisions in plaintext.
+
+```bash
+umask 077
+export PGMMS_ARCHIVE="$HOME/pgmms-archive"
+mkdir -m 700 "$PGMMS_ARCHIVE"
+```
+
+Configure the same absolute path in the controller environment. For an existing group, upgrade all databases first. Backfill history once per node. Use a single controller for normal operation.
+
+```bash
+for db in @a @b @c; do
+    pgmms archive --db "$db" || exit 1
+done
+pgmms run --peers @a,@b,@c --once
+pgmms status --db @a
+```
+
+For managed transport, configure the same environment variable in the controller service and skip the standalone `run` command. Do not run a second worker alongside it.
+
+The standalone `archive` command also accepts `--dir` for that invocation. It tries to fill known gaps, then verifies or writes the sealed history visible at startup. `verified` counts checked packets. `unsealed: true` means committed work is still awaiting normal export. Ongoing sync archives packets it sends. The per-link `archived` count includes verified existing files. Each digest has one file. `restored` counts repaired copies across the pair. Waiting and conflicted receipts retain their original local state.
+
+## Upgrade from v0.4.0
+
+Test on isolated copies. Pause writers and finish synchronization with the old binary. Check membership, data, row versions and transaction digests across all nodes with no unresolved transactions. If history is already incomplete, pause joins and decisions and preserve all copies. An upgrade cannot reconstruct missing receipts.
+
+Stop old workers and back up every database. Repeat `init` on each database with the original deployment role, node label and a registered table, for example `pgmms init --db @a --node A --table public.items`. Migration locks the packet table, verifies existing history and creates receipts atomically. Allow for disk and lock costs. Resume only after every node has been upgraded and backfilled. Mixed versions and binary-only rollback are unsupported.
+
+## Diagnostics and limits
+
+- `receipts_installed: false` means the local receipt migration needs attention. `history_ok` and `missing_packets` check local metadata. They do not read the archive or certify other databases.
+- For `archive-unavailable`, check mounting, permissions, space, integrity and recovery limits. Preserve damaged files. Restore the original archive before retrying.
+- For `history-gap`, preserve all databases and archives. Without reliable evidence, keep joins, decisions and pruning paused for affected members.
+
+Files use the original packet SHA-256 followed by `.pgmms` and mode 0600. A packet may be up to 64 MiB. A single database repair is atomic for at most 256 missing packets totaling at most 64 MiB. Recovery requires the original local receipts and matching identities. It never imports arbitrary files into an empty database. Checksums cannot authenticate simultaneous changes to the database and the archive. Maintain independent backups. Automatic pruning, remote archives and baseline repair are pending.

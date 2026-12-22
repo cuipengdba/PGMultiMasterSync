@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.en.md) · [发布包](https://github.com/cuipengdba/PGMultiMasterSync/releases)
 
+## v0.5.0 · 事务归档与恢复预览
+
+- 设置 `PGMMS_ARCHIVE` 启用[发送前归档](docs/ARCHIVE.md)。用 `pgmms archive --db @a` 核对并补存历史。已启用归档的同步进程会根据本地回执自动补回缺包，保留冲突、等待和裁决状态。
+- 修复事务历史缺段时入组可能重新分配批号的问题。`status` 新增本地回执安装状态、连续性和缺包计数。
+- [三台虚拟机实测](docs/acceptance/archive.md)覆盖远端末包丢失、归档不可用、传输槽 WAL 清理、重建中断与六向切回。
+- 升级旧组必须先核对并备份，在各节点重复登记。无归档及回执时的基线修复尚未交付。未签名，限隔离实验。
+
 ## v0.4.0 · 并发冲突处理预览
 
 - 新增 [`conflicts` 和 `resolve`](docs/SYNC.md#人工裁决)。默认隐藏行值，导出和裁决留有审计，接收端验证原始分支和当前版本。

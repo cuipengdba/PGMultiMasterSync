@@ -19,6 +19,10 @@ var (
 // RetryReason exposes a closed set of diagnostics, never libpq error text.
 func RetryReason(err error) string {
 	switch {
+	case errors.Is(err, errArchive):
+		return "archive-unavailable"
+	case errors.Is(err, errHistory):
+		return "history-gap"
 	case errors.Is(err, errPublishTimeout):
 		return "relay-publish-timeout"
 	case errors.Is(err, errPublish):

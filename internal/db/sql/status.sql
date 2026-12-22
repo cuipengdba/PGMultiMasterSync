@@ -4,6 +4,20 @@ SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname='pgmms'
     AND obj_description(oid,'pg_namespace')='PGMultiMasterSync/v1'
     AND pg_get_userbyid(nspowner)=current_user) AS installed \gset
 \if :installed
+SELECT to_regclass('pgmms.receipts') IS NOT NULL AS has_receipts \gset
+\if :has_receipts
+WITH spans AS (
+    SELECT origin,count(*) AS n,max(batch) AS last FROM pgmms.packets GROUP BY origin
+)
+SELECT pgmms.receipts_match() AND NOT EXISTS(SELECT FROM spans WHERE n<>last)
+       AND coalesce((SELECT last FROM spans WHERE origin=node_id),0)=next_batch-1 AS history_ok,
+       (SELECT count(*) FROM pgmms.receipts r WHERE NOT EXISTS(
+           SELECT FROM pgmms.packets p WHERE (p.origin,p.batch)=(r.origin,r.batch))) AS missing_packets
+FROM pgmms.node,pgmms.mesh \gset
+\else
+\set history_ok false
+\set missing_packets NULL
+\endif
 SELECT to_regclass('pgmms.mesh') IS NOT NULL AS has_mesh \gset
 \if :has_mesh
 SELECT count(*) FILTER (WHERE state='conflict') AS conflicts,
@@ -32,7 +46,8 @@ WITH tracked AS (
     LEFT JOIN pg_namespace n ON n.oid=c.relnamespace
 )
 SELECT json_build_object(
-    'ok',coalesce((SELECT bool_and(healthy) FROM tracked),false) AND :conflicts=0 AND :waiting=0,
+    'ok',coalesce((SELECT bool_and(healthy) FROM tracked),false) AND :conflicts=0 AND :waiting=0 AND :'history_ok'::boolean,
+    'receipts_installed',:'has_receipts'::boolean,'history_ok',:'history_ok'::boolean,'missing_packets',:missing_packets,
     'mode',CASE WHEN :members>1 THEN 'direct' ELSE 'local_capture' END,
     'members',:members,'conflicts',:conflicts,'waiting',:waiting,
     'node',node_name,'node_id',node_id,'database',current_database(),

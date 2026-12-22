@@ -1,6 +1,6 @@
 # Installation and local capture
 
-[Home](../../README.en.md) · [中文](../README.md) · [Bidirectional sync](SYNC.md)
+[Home](../../README.en.md) · [中文](../README.md) · [Bidirectional sync](SYNC.md) · [Archive and recovery](ARCHIVE.md)
 
 Download a Linux amd64 preview from [Releases](https://github.com/cuipengdba/PGMultiMasterSync/releases) and verify the archive against SHA256SUMS with `sha256sum -c SHA256SUMS`. Extract it and put the directory containing `pgmms` on PATH. Set PGHOST, PGPORT, PGUSER and PGPASSFILE or use local socket authentication.
 
@@ -15,6 +15,8 @@ Use the same trusted deployment role each time. The table must already exist, be
 Only grant DML permissions to writers. Protect the event log as you protect business data and budget for its growth. There is no automatic pruning. If status exits with 1, stop writes and investigate. Restoring a trigger cannot recreate missing history. Exit code 2 indicates incorrect arguments.
 
 ## Transport tests
+
+Before starting v0.5.0 with an existing group, [install the receipt table and backfill history](ARCHIVE.md#upgrade-from-v040). Set `PGMMS_ARCHIVE` to a private directory outside the relay tree for automatic recovery. In a [three-VM exercise](../acceptance/archive.md), a relay lost its required WAL while C lost an archived source packet. Rebuilding stayed blocked until the matching file returned. The second generation survived a failed initialization attempt and handled all six directions with 12 matching packets on each business database.
 
 Use this preview in a disposable Linux environment. Keep pgactive out of the three business databases. The [managed controller](../../deploy/pgactive/managed.sh) creates three private PostgreSQL 18.7 clusters on one machine. It needs pgactive 2.1.10, Bash, GNU coreutils, flock and the PG18 binaries on PATH. Use a dedicated unprivileged Linux account. Configure the [service file](../../configs/pg_service.conf.example) and a 0600 password file. Stop the previous polling process first.
 

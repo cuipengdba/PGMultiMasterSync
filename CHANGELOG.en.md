@@ -2,6 +2,13 @@
 
 [中文](CHANGELOG.md)
 
+## v0.5.0 · Archive and recovery preview
+
+- Set `PGMMS_ARCHIVE` to [archive packets before delivery](docs/en/ARCHIVE.md). Backfill sealed history with `pgmms archive --db @a`. Sync can restore missing packets while preserving each database's local receipt and conflict state.
+- Fixed joins renumbering transactions when history is incomplete. Local status now reports receipt installation, continuity and missing packets.
+- [Three-VM trials](docs/acceptance/archive.md) covered lost remote tails, archive outages, removed WAL, interrupted relay rebuilds and recovery of all six directions.
+- Verify and back up existing groups and repeat registration on every node. Baseline recovery without evidence remains pending. Unsigned preview for isolated labs.
+
 ## v0.4.0 · Conflict resolution preview
 
 - Added [`conflicts` and `resolve`](docs/en/SYNC.md#manual-decisions). Listings omit row values. Exports and decisions leave an audit record. Receivers verify the original branches and the current row.

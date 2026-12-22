@@ -8,6 +8,7 @@ IF (
     )
     SELECT NOT EXISTS(SELECT FROM spans WHERE n<>last)
        AND coalesce((SELECT last FROM spans WHERE origin=node_id),0)=next_batch-1
+       AND pgmms.receipts_match()
     FROM pgmms.node,pgmms.mesh
 ) IS NOT TRUE THEN
     RAISE EXCEPTION 'missing transaction history';

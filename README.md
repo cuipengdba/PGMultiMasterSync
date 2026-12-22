@@ -2,7 +2,7 @@
 
 **语言 / Language**　[简体中文](README.md) | [English](README.en.md)
 
-[![Version](https://img.shields.io/badge/version-v0.4.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v0.5.0-blue)](CHANGELOG.md)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.7+-336791)](docs/DEPLOY.md)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8)](go.mod)
 [![CI](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml/badge.svg)](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml)
@@ -11,7 +11,7 @@
 
 [下载](https://github.com/cuipengdba/PGMultiMasterSync/releases) · [快速开始](docs/SYNC.md) · [文档索引](docs/README.md) · [版本路线图](ROADMAP.md)
 
-## [v0.4.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.4.0) · 并发冲突处理预览
+## [v0.5.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.5.0) · 事务归档与恢复预览
 
 三个 PostgreSQL 18 业务库可以独立写入。配置好服务和一次性邀请后，一台 Linux 控制机负责启动三个 pgactive 传输实例。一个业务库停机时，另外两个仍可直传。原库重启后，控制器自动补齐缺少的事务。**仅用于隔离实验。连续 72 小时验收尚未通过。**
 
@@ -39,11 +39,15 @@ flowchart LR
 
 ## 多个节点同时改一行
 
-> **v0.4.0 使用提醒**　若提示事务历史缺段，请暂停入组和裁决并保留各端数据。旧版可能在入组时给历史事务重分配批号。开发分支已增加[入组前检查](docs/acceptance/history-gap.md)，尚不能自动找回缺失归档。
+> **v0.4.0 使用提醒**　若提示事务历史缺段，请暂停入组和裁决并保留各端数据。旧版可能在入组时给历史事务重分配批号。详见[缺段复现](docs/acceptance/history-gap.md)。
 
 不同列可自动合并。同一列被改回旧值、主键被删除后复用、离线分支在裁决后才送达时，系统会检查[修改历史](docs/SYNC.md#哪些修改可以合并)，隔离可能覆盖本地修改的事务。先用 `pgmms conflicts --db @a` 查看原因。
 
-若两条分支有共同旧版本且各含一个事件，可在发起节点[导出并选择保留哪一整行](docs/SYNC.md#人工裁决)。第三方竞争或多事件冲突继续隔离。升级前请先阅读[停写和重复登记步骤](docs/SYNC.md#人工裁决)。
+若两条分支有共同旧版本且各含一个事件，可在发起节点[导出并选择保留哪一整行](docs/SYNC.md#人工裁决)。第三方竞争或多事件冲突继续隔离。升级前请先阅读[停写和重复登记步骤](docs/ARCHIVE.md#从-v040-升级)。
+
+## 事务历史缺失时怎么恢复
+
+把 `PGMMS_ARCHIVE` 指向一个私有目录，即可启用[本地归档与缺包恢复](docs/ARCHIVE.md)。控制器在发送前保存事务。原包与本地回执相符时，下一次同步会自动补回缺失的封包。证据不全时暂停修复，保留现有业务数据。旧组需先升级并补存历史。
 
 ## 快速开始
 

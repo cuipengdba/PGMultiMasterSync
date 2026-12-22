@@ -159,6 +159,11 @@ REVOKE ALL ON FUNCTION pgmms.capture() FROM PUBLIC;
 -- include apply.sql
 \endif
 
+SELECT to_regclass('pgmms.receipts') IS NULL AS setup_receipts \gset
+\if :setup_receipts
+-- include receipts.sql
+\endif
+
 CREATE OR REPLACE FUNCTION pgmms.register(target text) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $register$
 DECLARE

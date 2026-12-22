@@ -26,6 +26,7 @@ func TestInvalidInputDoesNotConnect(t *testing.T) {
 		"init --node A --db shop --table items", "init --node A --db shop --table pg_catalog.pg_class",
 		"init --node A --db shop --table pgmms.outbox", "doctor --db shop --table public.t;DROP",
 		"status --db shop --node B", "status --db shop extra", "join --db shop",
+		"archive --db shop --dir relative", "archive --db shop --dir relative --peer a",
 		"doctor --db postgresql://a:secret@localhost/shop", "init --db shop --node A --table public." + strings.Repeat("x", 64),
 	} {
 		var out, errs bytes.Buffer
