@@ -132,3 +132,27 @@ reject 'disabled trigger should not report healthy' "$bin" status --db shop
 sql -c 'ALTER TABLE public.items ENABLE TRIGGER pgmms_capture'
 "$bin" status --db shop
 printf 'PASS: unsupported columns, unhealthy registrations and disabled triggers\n'
+
+original=$(sql -c "SELECT pgmms.digest(physical||wire) FROM pgmms.tables WHERE table_name='items'")
+drift(){
+    reject 'unexpected column change passed status' "$bin" status --db shop
+    grep -q '"layout_ok": false' "$work/rejected.log"
+    grep -A2 '"name": "public.items"' "$work/rejected.log" | grep -q '"healthy": false'
+    grep -A2 '"name": "public.positions"' "$work/rejected.log" | grep -q '"healthy": true'
+    reject 'repeat registration adopted a changed column' register A public.items
+    check 'recorded column mapping changed' "SELECT pgmms.digest(physical||wire)='$original' FROM pgmms.tables WHERE table_name='items'"
+}
+sql -c 'ALTER TABLE items RENAME COLUMN note TO remarks'
+drift
+sql -c 'ALTER TABLE items RENAME COLUMN remarks TO note; ALTER TABLE items ALTER COLUMN note TYPE varchar(50)'
+drift
+sql -c 'ALTER TABLE items ALTER COLUMN note TYPE text; ALTER TABLE items ADD COLUMN extra text'
+drift
+sql -c 'ALTER TABLE items DROP COLUMN extra; ALTER TABLE items ALTER COLUMN payload SET NOT NULL'
+drift
+sql -c 'ALTER TABLE items ALTER COLUMN payload DROP NOT NULL'
+"$bin" status --db shop >/dev/null
+register A public.items >/dev/null
+sql -c 'ALTER TABLE items DROP COLUMN note; ALTER TABLE items ADD COLUMN note text'
+drift
+echo 'PASS: status and registration reject changed layouts and same-name column replacement'

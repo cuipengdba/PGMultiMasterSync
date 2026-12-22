@@ -206,6 +206,8 @@ check b "SELECT NOT EXISTS (SELECT FROM pgmms.replaying)"
 echo 'PASS: disjoint merge and transaction-wide conflict quarantine'
 sql c -c 'ALTER TABLE items DROP COLUMN name; ALTER TABLE items ADD COLUMN name text'
 reject "$bin" sync --db @a --peer @c
+reject "$bin" status --db @c
+reject "$bin" init --db @c --node C --table public.items
 echo 'PASS: unmanaged drop/recreate rejected'
 
 # Exercise the long-run harness with a short, explicitly separate CI run.

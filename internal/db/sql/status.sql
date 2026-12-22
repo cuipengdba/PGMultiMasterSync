@@ -41,9 +41,22 @@ SELECT count(*) AS members FROM pgmms.members WHERE state='active' \gset
 \set waiting 0
 \set members 1
 \endif
-WITH tracked AS (
+-- layout_of includes attnum, type modifiers and nullability. Use the
+-- same comparison as manifest(), including a same-name drop/recreate.
+\if :has_mesh
+WITH registered AS (
+    SELECT t.*,pgmms.layout_of(t.relid) IS NOT DISTINCT FROM t.physical AS layout_ok
+    FROM pgmms.tables t
+),
+\else
+WITH registered AS (
+    SELECT t.*,false AS layout_ok FROM pgmms.tables t
+),
+\endif
+tracked AS (
     SELECT t.schema_name || '.' || t.table_name AS name,
-      coalesce(c.relname=t.table_name AND n.nspname=t.schema_name AND
+      t.layout_ok,
+      coalesce(t.layout_ok AND c.relname=t.table_name AND n.nspname=t.schema_name AND
         t.pk_columns=(SELECT array_agg(a.attname::text ORDER BY k.ord)
             FROM pg_index i
             CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(num,ord)
@@ -55,13 +68,14 @@ WITH tracked AS (
               AND g.tgqual IS NULL AND g.tgattr=''::int2vector
               AND ((g.tgname='pgmms_capture' AND g.tgtype=29)
                 OR (g.tgname='pgmms_block_truncate' AND g.tgtype=34))),false) AS healthy
-    FROM pgmms.tables t LEFT JOIN pg_class c ON c.oid=t.relid
+    FROM registered t LEFT JOIN pg_class c ON c.oid=t.relid
     LEFT JOIN pg_namespace n ON n.oid=c.relnamespace
 )
 SELECT json_build_object(
     'ok',coalesce((SELECT bool_and(healthy) FROM tracked),false) AND :conflicts=0 AND :waiting=0 AND :'history_ok'::boolean
         AND :'identity_ok'::boolean AND :'local_state'='active',
     'local_state',:'local_state','identity_ok',:'identity_ok'::boolean,'generation',:generation,
+    'layout_ok',coalesce((SELECT bool_and(layout_ok) FROM tracked),false),
     'receipts_installed',:'has_receipts'::boolean,'history_ok',:'history_ok'::boolean,'missing_packets',:missing_packets,
     'mode',CASE WHEN :generation>0 THEN 'managed' WHEN :members>1 THEN 'direct' ELSE 'local_capture' END,
     'members',:members,'conflicts',:conflicts,'waiting',:waiting,

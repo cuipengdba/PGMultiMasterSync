@@ -14,6 +14,10 @@ Use the same trusted deployment role each time. The table must already exist, be
 
 Only grant DML permissions to writers. Protect the event log as you protect business data and budget for its growth. There is no automatic pruning. If status exits with 1, stop writes and investigate. Restoring a trigger cannot recreate missing history. Exit code 2 indicates incorrect arguments.
 
+## Column layout checks
+
+The v0.7 development build reports `layout_ok` for each table and the entire database. A column rename, a type or length change, a new column, a nullability change, and dropping and recreating a column under the same name now fail both local status and repeated registration. Preserve the existing mapping and data while investigating. [The regression results](../acceptance/layout.md) cover detection only. Offline schema conversion remains under development.
+
 ## Transport tests
 
 For v0.6.0, follow the [managed membership and upgrade steps](MEMBERSHIP.md) first. Existing groups require `init` on each database. A managed v0.5.0 group must also bind its original controller. If the controller loses the response to an automatic relay detach, it checks the task and its database receipt before continuing. Unexplained removals block recovery. A retired member cannot publish again.

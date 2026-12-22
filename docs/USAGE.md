@@ -43,11 +43,13 @@ psql -X -d pgmms_demo -c \
 |---|---|
 | `pgmms doctor --db shop [--table public.items]` | 只读检查版本、只读状态、内部模式冲突和可选的表类型、列、主键。最终授权与加锁结果由 init 判断 |
 | `pgmms init --db shop --node A --table public.items` | 原子创建本地节点与一张表的捕获规则。相同参数重复执行返回 `initialized: false`。追加表时沿用同一节点名和部署角色 |
-| `pgmms status --db shop` | 检查本地注册、主键、触发器、事务回执及缺包数量。远端状态需另行核对 |
+| `pgmms status --db shop` | 检查本地注册、列结构、主键、触发器、事务回执及缺包数量。远端状态需另行核对 |
 | `pgmms archive --db shop` | 使用 `PGMMS_ARCHIVE` 核对已封包的历史，补存归档，并按本地回执尝试恢复缺包。见[归档说明](ARCHIVE.md) |
 | `pgmms version` | 显示当前开发版本 |
 
 成功退出码为 0，检查失败、状态异常或数据库操作失败为 1，参数错误为 2。数据库命令的成功结果为 JSON。若连接中断或超时，先用原部署角色执行 `status`，再决定是否重复初始化。
+
+v0.7 开发版会在整体和每张受管表上报告 `layout_ok`。若为 `false`，暂停对受影响表的写入并保留各端数据，核查列变更记录和原始定义。不要直接删除或重建列。重复执行 `init` 不会接纳变更后的列。见[五类列变更回归](acceptance/layout.md)。
 
 ## 当前限制
 

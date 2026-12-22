@@ -220,6 +220,12 @@ BEGIN
     END IF;
 
     IF EXISTS (SELECT 1 FROM pgmms.tables WHERE relid = source_oid) THEN
+        -- A repeat registration cannot decide whether a new column with
+        -- the same name is the old field. Never replace the recorded IDs.
+        IF pgmms.layout_of(source_oid) IS DISTINCT FROM
+            (SELECT physical FROM pgmms.tables WHERE relid=source_oid) THEN
+            RAISE EXCEPTION 'registered columns changed on %, check the schema before syncing', target;
+        END IF;
         IF NOT EXISTS (
             SELECT 1 FROM pgmms.tables
             WHERE relid = source_oid AND schema_name = ns AND table_name = tbl AND pk_columns = keys
