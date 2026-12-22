@@ -33,6 +33,12 @@ Use a writable parent and a new private path. Reserve `pgmms_ta`, `pgmms_tb` and
 
 The three-VM trial recovered the business data and reached generation 2. A later batch fell back to direct delivery during replication timeouts. The next set of writes used all six pgactive paths without intervention. The intermittent worker failure is still under investigation. The release gate remains open.
 
+## Archive and recovery checks
+
+The [v0.5.0 Linux amd64 preview](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.5.0) matched two clean builds and both CI runs. We downloaded the draft and the published files separately. Each passed the checksum, version and commit checks in an offline PostgreSQL 18.7 container. After joining a second database, we removed one sealed packet from the source. Sync restored it from the archive. Both databases kept matching receipts and a stock count of 90.
+
+The [upgrade test](../../tests/archive.sh) rejected a damaged v0.4.0 history, then migrated the repaired history and recovered missing packets. All three databases finished with 35 rows and 43 packets each. The [release record](../acceptance/v0.5.0.md) separates these checks from the three-VM development trials. This unsigned preview requires a matching local receipt and archive for each missing packet. Recovery without either piece of evidence and the 72-hour run remain open.
+
 ## Conflict checks
 
 The unsigned [v0.4.0 preview](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.4.0) was built twice from clean checkouts. Both archives matched the main CI build. The downloaded draft passed the v0.3.0 migration and conflict tests. After publication, a fresh download passed checksum, version, commit and local example checks on PostgreSQL 18.7. See the [release evidence](../acceptance/v0.4.0.md).
