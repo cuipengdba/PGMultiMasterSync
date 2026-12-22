@@ -196,7 +196,7 @@ for f in vault/*.pgmms;do
     [[ $(stat -c %a "$f") == 600 && $(sha256sum "$f"|cut -d' ' -f1).pgmms == "$(basename "$f")" ]]
 done
 echo 'PASS: run repaired history before sealing new writes, all three nodes reached 43 packets'
-if ! $lab; then
+if [[ ${1:-} != --lab ]]; then
     # Exercise the business-side fence in standard CI without a pgactive
     # build. The full controller tests use real, isolated relay clusters.
     owner=$(sql a 'SELECT gen_random_uuid()')
