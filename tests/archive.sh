@@ -196,4 +196,27 @@ for f in vault/*.pgmms;do
     [[ $(stat -c %a "$f") == 600 && $(sha256sum "$f"|cut -d' ' -f1).pgmms == "$(basename "$f")" ]]
 done
 echo 'PASS: run repaired history before sealing new writes, all three nodes reached 43 packets'
+if ! $lab; then
+    # Exercise the business-side fence in standard CI without a pgactive
+    # build. The full controller tests use real, isolated relay clusters.
+    owner=$(sql a 'SELECT gen_random_uuid()')
+    for n in a b c; do
+        sql "$n" "UPDATE pgmms.controller SET owner_id='$owner',member_id=node_id,
+            cluster_id=group_id,endpoint=pgmms.endpoint(),generation=2 FROM pgmms.node,pgmms.mesh"
+    done
+    reject "$bin" invite --db @a
+    reject "$bin" sync --db @a --peer @c
+    PGMMS_CONTROL="$owner/1" reject "$bin" sync --db @a --peer @c
+    "$bin" archive --db @a |grep -q '"verified":43'
+    PGMMS_CONTROL="$owner/2" run
+    sql a 'CREATE DATABASE duplicate TEMPLATE c'
+    PGMMS_CONTROL="$owner/2" reject "$bin" sync --db @a --peer duplicate
+    reject "$bin" status --db duplicate
+    grep -q '"identity_ok": false' rejected.log
+    sql c "UPDATE pgmms.members SET state='retired' WHERE member_id=(SELECT node_id FROM pgmms.node)"
+    PGMMS_CONTROL="$owner/2" reject "$bin" sync --db @a --peer @c
+    reject "$bin" status --db @c
+    grep -q '"local_state": "retired"' rejected.log
+    echo 'PASS: controller generation, archive access, database clone and retired member checks'
+fi
 date -u

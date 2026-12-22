@@ -21,7 +21,8 @@ BEGIN
           WHERE origin=(packet->>'origin')::uuid AND batch=(packet->>'batch')::bigint FOR UPDATE;
         IF rec.digest IS DISTINCT FROM pgmms.digest(packet) OR rec.tx IS DISTINCT FROM packet->>'tx'
            OR packet->>'group' IS DISTINCT FROM req->>'group'
-           OR NOT EXISTS(SELECT FROM pgmms.members WHERE member_id=rec.origin AND state='active') THEN
+           OR NOT EXISTS(SELECT FROM pgmms.members WHERE member_id=rec.origin AND
+              (state='active' OR (state='retired' AND member_id=(SELECT retired_id FROM pgmms.controller)))) THEN
             RAISE EXCEPTION 'archive does not match local receipt';
         END IF;
         INSERT INTO pgmms.packets(origin,batch,tx,body,digest,state,reason)

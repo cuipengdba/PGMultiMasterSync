@@ -163,6 +163,10 @@ SELECT to_regclass('pgmms.receipts') IS NULL AS setup_receipts \gset
 \if :setup_receipts
 -- include receipts.sql
 \endif
+SELECT to_regclass('pgmms.controller') IS NULL AS setup_controller \gset
+\if :setup_controller
+-- include controller.sql
+\endif
 
 CREATE OR REPLACE FUNCTION pgmms.register(target text) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $register$

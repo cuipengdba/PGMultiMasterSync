@@ -19,6 +19,19 @@ FROM pgmms.node,pgmms.mesh \gset
 \set missing_packets NULL
 \endif
 SELECT to_regclass('pgmms.mesh') IS NOT NULL AS has_mesh \gset
+SELECT to_regclass('pgmms.controller') IS NOT NULL AS has_controller \gset
+\if :has_controller
+SELECT coalesce((SELECT state FROM pgmms.members,pgmms.node WHERE member_id=node_id),'unknown') AS local_state,
+       coalesce((SELECT CASE WHEN owner_id IS NULL THEN true ELSE
+           member_id=node_id AND cluster_id=group_id AND endpoint=pgmms.endpoint()
+           AND retired_id IS DISTINCT FROM node_id AND NOT pg_is_in_recovery() END
+           FROM pgmms.controller,pgmms.node,pgmms.mesh),false) AS identity_ok,
+       coalesce((SELECT generation FROM pgmms.controller),0) AS generation \gset
+\else
+\set local_state unknown
+\set identity_ok false
+\set generation 0
+\endif
 \if :has_mesh
 SELECT count(*) FILTER (WHERE state='conflict') AS conflicts,
        count(*) FILTER (WHERE state='waiting') AS waiting FROM pgmms.packets \gset
@@ -46,9 +59,11 @@ WITH tracked AS (
     LEFT JOIN pg_namespace n ON n.oid=c.relnamespace
 )
 SELECT json_build_object(
-    'ok',coalesce((SELECT bool_and(healthy) FROM tracked),false) AND :conflicts=0 AND :waiting=0 AND :'history_ok'::boolean,
+    'ok',coalesce((SELECT bool_and(healthy) FROM tracked),false) AND :conflicts=0 AND :waiting=0 AND :'history_ok'::boolean
+        AND :'identity_ok'::boolean AND :'local_state'='active',
+    'local_state',:'local_state','identity_ok',:'identity_ok'::boolean,'generation',:generation,
     'receipts_installed',:'has_receipts'::boolean,'history_ok',:'history_ok'::boolean,'missing_packets',:missing_packets,
-    'mode',CASE WHEN :members>1 THEN 'direct' ELSE 'local_capture' END,
+    'mode',CASE WHEN :generation>0 THEN 'managed' WHEN :members>1 THEN 'direct' ELSE 'local_capture' END,
     'members',:members,'conflicts',:conflicts,'waiting',:waiting,
     'node',node_name,'node_id',node_id,'database',current_database(),
     'schema_version',schema_version,

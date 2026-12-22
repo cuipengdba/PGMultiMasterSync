@@ -6,14 +6,27 @@ trap 'echo "managed test failed line=$LINENO caller=${BASH_LINENO[0]:-main}" >&2
 umask 077
 export LC_ALL=C TZ=UTC PGCONNECT_TIMEOUT=5 PGMMS_PEERS=@a,@b,@c
 manager=$(cd "$(dirname "$0")/../deploy/pgactive" && pwd -P)/managed.sh
+test_dir=$(cd "$(dirname "$0")" && pwd -P)
+scenario=${PGMMS_SCENARIO:-wal}
+[[ $scenario =~ ^(wal|retire|unknown)$ ]]
 lab=false
+resume=false
 if [[ ${1:-} == --lab ]]; then
-    [[ $# == 1 && $EUID != 0 && ${CASE_DATABASE:-} =~ ^pgmms_recovery_[a-z0-9]{1,16}$ ]]
+    [[ $EUID != 0 && ${CASE_DATABASE:-} =~ ^pgmms_recovery_[a-z0-9]{1,16}$ ]]
     [[ -O . && $(stat -c %a .) == 700 && ${PGMMS:-} == /* && -x $PGMMS ]]
     [[ ${PGSERVICEFILE:-} == /* && -r $PGSERVICEFILE && ${PGPASSFILE:-} == /* && -r $PGPASSFILE ]]
     [[ -z ${PGHOSTADDR:-} && -z ${PGSERVICE:-} && -z ${PGDATA:-} ]]
     lab=true
-    root=$(mktemp -d "$PWD/t02.XXXXXXXX")
+    if [[ $# == 3 && $2 == --resume-empty && $3 =~ ^t02\.[A-Za-z0-9]{8}$ ]]; then
+        root=$PWD/$3
+        [[ -O $root && $(stat -c %a "$root") == 700 && $(realpath "$root") == "$root" ]]
+        [[ $(cat "$root/state/state") == 'pgmms-v1 building 1' && ! -e $root/state/g2 ]]
+        [[ -z $(find "$root/state" -name postmaster.pid -print -quit) && -d $root/vault ]]
+        resume=true
+    else
+        [[ $# == 1 ]]
+        root=$(mktemp -d "$PWD/t02.XXXXXXXX")
+    fi
     echo "isolated test directory=${root##*/}"
 else
     [[ $# == 0 && -f /.dockerenv && $(id -un) == postgres && $(ls /sys/class/net) == lo ]] || exit 64
@@ -23,14 +36,22 @@ else
 fi
 cd "$root"
 export PGMMS=${PGMMS:-/opt/pgmms}
+if [[ -n ${PGMMS_BASELINE:-} ]]; then
+    [[ $lab == false && $PGMMS_BASELINE == /tmp/v050 ]]
+    candidate=$PGMMS
+    candidate_manager=$manager
+    PGMMS=$PGMMS_BASELINE/pgmms
+    manager=$PGMMS_BASELINE/deploy/pgactive/managed.sh
+    [[ $("$PGMMS" version) == 'pgmms 0.5.0' ]]
+fi
 export PGMMS_ARCHIVE="$root/vault"
-mkdir -m 700 "$PGMMS_ARCHIVE"
+if ! $resume; then mkdir -m 700 "$PGMMS_ARCHIVE"; fi
 base=$root/state
 once(){ bash "$manager" once "$base"; }
 sql(){ psql -XqAtw -v ON_ERROR_STOP=1 -d "service=$1" -c "$2"; }
 relay(){ psql -XqAtw -v ON_ERROR_STOP=1 -h "$base/g$1" -p "$2" -d postgres -c "$3"; }
-start(){ pg_ctl -D "$1" -l "$1.log" -w start >/dev/null; }
-stop(){ pg_ctl -D "$1" -m fast -w stop >/dev/null; }
+start(){ pg_ctl -D "$1" -l "$1.log" -w -t 240 start >/dev/null; }
+stop(){ pg_ctl -D "$1" -m fast -w -t 240 stop >/dev/null; }
 reject(){ if "$@" >/dev/null 2>&1; then echo 'expected failure'; exit 1; fi; }
 cleanup(){
     rc=$?
@@ -46,6 +67,22 @@ cleanup(){
     done
     exit "$rc"
 }
+if $resume; then
+    expected=$PGMMS_PEERS
+    seen=' '
+    for n in a b c; do
+        id=$(sql "$n" "SELECT system_identifier FROM pg_control_system()
+            WHERE current_database()='$CASE_DATABASE' AND NOT EXISTS(SELECT FROM public.items)
+            AND NOT EXISTS(SELECT FROM pgmms.packets) AND NOT EXISTS(SELECT FROM pgmms.outbox)
+            AND NOT EXISTS(SELECT FROM pgmms.receipts)
+            AND EXISTS(SELECT FROM pgmms.controller WHERE generation=1 AND retirement IS NULL)")
+        [[ $id =~ ^[0-9]+$ && $seen != *" $id "* ]]
+        seen+="$id "
+        expected+=" $(sql "$n" 'SELECT node_id FROM pgmms.node')"
+    done
+    [[ $(cat "$base/identity") == "$expected $(sql a 'SELECT group_id FROM pgmms.mesh')" ]]
+    echo 'resuming verified empty bootstrap'
+fi
 trap cleanup EXIT
 business(){
     for n in a b c; do sql "$n" 'SELECT node_id,group_id FROM pgmms.node,pgmms.mesh'; done
@@ -69,6 +106,7 @@ assert_same(){
 }
 port=17301
 seen=' '
+if ! $resume; then
 for n in a b c; do
     if $lab; then
         id=$(sql "$n" "SELECT system_identifier FROM pg_control_system()
@@ -89,10 +127,11 @@ sql a 'CREATE TABLE items(id integer PRIMARY KEY,note text)'
 "$PGMMS" init --db @a --node A --table public.items
 "$PGMMS" invite --db @a | "$PGMMS" join --db @b --node B --from @a
 "$PGMMS" invite --db @a | "$PGMMS" join --db @c --node C --from @a
+mkdir -m 700 "$base"
+fi
 identity=$(business)
 echo "$identity"
 if ! $lab; then reject bash "$manager" once "$root/a"; fi
-mkdir -m 700 "$base"
 reject flock "$base" bash "$manager" once "$base"
 once
 [[ $(cat "$base/state") == 'pgmms-v1 active 1' ]]
@@ -106,19 +145,41 @@ assert_same '1=a,2=b,3=c,4=remove'
 [[ $(find vault -name '*.pgmms' |wc -l) == 3 ]]
 [[ $(grep -o '"archived":1' <<<"$report" |wc -l) == 6 ]]
 echo 'PASS: protected business directories, exclusive controller, pinned services and six directions'
+if [[ -n ${PGMMS_BASELINE:-} ]]; then
+    PGMMS=$candidate
+    manager=$candidate_manager
+    previous=$(cat "$base/g1/ta.pgid")
+    reject "$PGMMS" sync --db @a --peer @b
+    for n in a b c; do
+        "$PGMMS" init --db "@$n" --node "${n^^}" --table public.items >/dev/null
+    done
+    reject once
+    [[ ! -e $base/control ]]
+    bash "$manager" bind "$base" >/dev/null
+    binding=$(cat "$base/control")
+    bash "$manager" bind "$base" >/dev/null
+    [[ $(cat "$base/control") == "$binding" && $(cat "$base/g1/ta.pgid") == "$previous" ]]
+    [[ $(cat "$base/state") == 'pgmms-v1 active 1' && ! -e $base/g2 ]]
+    assert_same '1=a,2=b,3=c,4=remove'
+    echo 'PASS: v0.5.0 managed upgrade and repeated bind preserved all identities, packets and generation'
+fi
+if [[ $scenario != wal ]]; then
+    source "$test_dir/membership.sh"
+    exit 0
+fi
 
 # Let A and B make progress without C, then let C write in isolation.
 if ! $lab; then stop c; fi
-stop "$base/g1/tc"
 sql a "INSERT INTO items VALUES(10,'A')"
 sql b "INSERT INTO items VALUES(11,'B')"
 if $lab; then
     # C stays writable but is disconnected from both peers. Only the
     # dedicated TC is stopped. No business service or firewall is changed.
-    "$PGMMS" run --once --peers @a,@b
+    PGMMS_CONTROL="$(cut -d' ' -f1 "$base/control")/1" "$PGMMS" run --once --peers @a,@b
 else
     reject once
 fi
+stop "$base/g1/tc"
 [[ $(sql a 'SELECT count(*) FROM items') == 6 && $(sql b 'SELECT count(*) FROM items') == 6 ]]
 if ! $lab; then start c; fi
 [[ $(sql c 'SELECT count(*) FROM items') == 4 ]]
@@ -159,6 +220,33 @@ echo 'PASS: missing packet plus WAL loss blocked relay replacement until archive
 # Inject failure between the first and second new clusters. The controller
 # should already have drained the business histories and fenced generation 1.
 mkdir fault
+cat >fault/psql <<'SH'
+#!/usr/bin/env bash
+export PATH=${PATH#*:}
+if [[ $* == *pgactive_detach_nodes* ]]; then
+    psql "$@" || exit 1
+    exit 78
+fi
+exec psql "$@"
+SH
+chmod 700 fault/psql
+rc=0
+PATH="$root/fault:$PATH" once >detached.log || rc=$?
+[[ $rc == 78 && $(cat "$base/state") == 'pgmms-v1 active 1' && -s $base/g1/maintenance ]]
+grep -q '"path":"direct"' detached.log
+grep -q '"restored":1' detached.log
+[[ $(relay 1 17401 "SELECT node_status FROM pgactive.pgactive_nodes WHERE node_name='tc'") == k ]]
+[[ $(relay 1 17401 "SELECT count(*) FROM pgmms_relay.packets WHERE body ? 'maintenance'") == 1 ]]
+task=$(cut -d' ' -f2 "$base/g1/maintenance")
+cp "$base/g1/maintenance" intent
+sed -i 's/ 1 ta tc / 2 ta tc /' "$base/g1/maintenance"
+reject once
+cp intent "$base/g1/maintenance"
+sed -i 's/ tc / tb /' "$base/g1/maintenance"
+reject once
+cp intent "$base/g1/maintenance"
+[[ ! -e $base/g2 ]]
+echo "PASS: lost detach acknowledgement task=$task, k and receipt persisted, wrong generation and destination refused"
 cat >fault/initdb <<'SH'
 #!/usr/bin/env bash
 if [[ $* == *'/g2/tb'* ]]; then exit 79; fi
@@ -170,8 +258,8 @@ rc=0
 PATH="$root/fault:$PATH" once >interrupted.log || rc=$?
 cat interrupted.log
 [[ $rc == 79 && $(cat "$base/state") == 'pgmms-v1 building 2' ]]
-grep -q '"path":"direct"' interrupted.log
-grep -q '"restored":1' interrupted.log
+[[ $(cut -d' ' -f2 "$base/g1/maintenance") == "$task" ]]
+[[ $(cat "$base/g1/confirmed") == "$(sha256sum intent|cut -d' ' -f1)" ]]
 old_candidate=$(cat "$base/g2/ta.pgid")
 assert_same '1=ax,2=b,3=cx,10=A,11=B,12=C'
 for n in ta tb tc; do
@@ -199,6 +287,8 @@ echo "$report"
 [[ $(grep -o '"path":"pgactive"' <<<"$report" | wc -l) == 2 ]]
 [[ $(cat "$base/state") == 'pgmms-v1 active 2' && ! -e $base/g3 ]]
 [[ $(cat "$base/g2/ta.pgid") == "$old_candidate" ]]
+PGMMS_CONTROL="$(cut -d' ' -f1 "$base/control")/1" reject "$PGMMS" sync --db @a --peer @c
+for n in a b c; do [[ $(sql "$n" 'SELECT generation FROM pgmms.controller') == 2 ]]; done
 for n in ta tb tc; do [[ $(cat "$base/g1/$n.pgid") != "$(cat "$base/g2/$n.pgid")" ]]; done
 assert_same '1=ax,2=b,3=cx,10=A,11=B,12=C,13=switch,14=retry'
 sql a "INSERT INTO items VALUES(15,'newA')"

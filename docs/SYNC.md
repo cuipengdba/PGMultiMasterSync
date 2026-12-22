@@ -1,6 +1,8 @@
 # 两个节点之间同步
 
-[首页](../README.md) · [English](en/SYNC.md) · [本地捕获](USAGE.md) · [v0.5.0 归档与升级](ARCHIVE.md)
+[首页](../README.md) · [English](en/SYNC.md) · [本地捕获](USAGE.md) · [归档](ARCHIVE.md) · [成员管理](MEMBERSHIP.md)
+
+下方直传命令用于未绑定控制器的组。升级到 v0.6.0 必须先对每个旧库重新执行 `init`。托管后由控制器统一收发，不再单独运行 `sync` 和 `run`。
 
 ## 先在一个空实验环境验证
 

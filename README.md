@@ -2,7 +2,7 @@
 
 **语言 / Language**　[简体中文](README.md) | [English](README.en.md)
 
-[![Version](https://img.shields.io/badge/version-v0.5.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v0.6.0-blue)](CHANGELOG.md)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.7+-336791)](docs/DEPLOY.md)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8)](go.mod)
 [![CI](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml/badge.svg)](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml)
@@ -11,7 +11,9 @@
 
 [下载](https://github.com/cuipengdba/PGMultiMasterSync/releases) · [快速开始](docs/SYNC.md) · [文档索引](docs/README.md) · [版本路线图](ROADMAP.md)
 
-## [v0.5.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.5.0) · 事务归档与恢复预览
+## [v0.6.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.6.0) · 成员重入与退役预览
+
+**已有组请先[升级并核对身份](docs/MEMBERSHIP.md#从-v050-升级)。** 托管组使用原目录绑定一次。控制器在维护移除后意外中断时，可核对回执继续恢复。人工退役不会被自动撤销。
 
 三个 PostgreSQL 18 业务库可以独立写入。配置好服务和一次性邀请后，一台 Linux 控制机负责启动三个 pgactive 传输实例。一个业务库停机时，另外两个仍可直传。原库重启后，控制器自动补齐缺少的事务。**仅用于隔离实验。连续 72 小时验收尚未通过。**
 
@@ -35,7 +37,8 @@ flowchart LR
 | 网络中断 | `run` 定期重试，已收到的事务不重复应用 |
 | 同一行被并发修改 | 支持部分不同字段的合并。存在冲突时隔离整笔事务 |
 | 传输槽因 WAL 清理而失效 | 在身份和事务历史可核对时，托管模式可直传、重建传输组并验证切回 |
-| 成员异常、结构不兼容 | 未知成员或结构不一致时停止相关同步。自动回归和结构转换见[路线图](ROADMAP.md) |
+| 传输成员被移出 | [有匹配维护记录时自动重建](docs/MEMBERSHIP.md)，原因未知时保留本地修改并隔离 |
+| 结构不兼容 | 暂停相关同步，结构转换见[路线图](ROADMAP.md) |
 
 ## 多个节点同时改一行
 

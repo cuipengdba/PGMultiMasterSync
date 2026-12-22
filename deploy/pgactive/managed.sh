@@ -10,11 +10,13 @@ peers=${PGMMS_PEERS:-@a,@b,@c}
 user=$(id -un)
 base=${2:-}
 fail(){ echo "relay: $*" >&2; exit 1; }
-[[ $# == 2 && $1 =~ ^(once|stop|run)$ ]] || fail 'usage: managed.sh once|run|stop /absolute/private/directory'
+action=${1:-}
+[[ $# == 2 && $action =~ ^(once|stop|run|bind)$ || $# == 3 && $action == retire ]] ||
+    fail 'usage: managed.sh once|run|stop|bind /absolute/private/directory OR managed.sh retire /absolute/private/directory @service'
 [[ $EUID != 0 && $user =~ ^[a-z_][a-z0-9_-]*$ ]] || fail 'use a dedicated unprivileged Linux account'
 [[ $base =~ ^/[A-Za-z0-9_./-]+$ && ${#base} -le 68 && $(realpath -m "$base") == "$base" ]] || fail 'unsafe path'
 [[ $(postgres --version) =~ PostgreSQL\)\ 18\. ]] || fail 'require PG18 tools on PATH'
-if [[ ! -e $base && $1 != stop ]]; then mkdir -m 700 "$base"; fi
+if [[ ! -e $base && $action =~ ^(once|run)$ ]]; then mkdir -m 700 "$base"; fi
 owned(){ [[ -d $1 && -O $1 && $(realpath "$1") == "$1" && $(stat -c %a "$1") == 700 ]]; }
 owned "$base" || fail 'require a private directory owned by this account'
 exec 9<"$base"
@@ -27,12 +29,12 @@ save(){
     sync "$(dirname "$1")"
 }
 if [[ ! -f $base/state ]]; then
-    [[ $1 != stop && -z $(ls -A "$base") ]] || fail 'refuse to adopt existing files'
+    [[ $action =~ ^(once|run)$ && -z $(ls -A "$base") ]] || fail 'refuse to adopt existing files'
     save "$base/state" 'pgmms-v1 building 1'
 fi
 read_state(){
     read -r marker phase gen extra <"$base/state"
-    [[ $marker == pgmms-v1 && $phase =~ ^(building|active)$ && $gen =~ ^[1-9][0-9]{0,7}$ && -z $extra ]] || fail 'bad controller state'
+    [[ $marker == pgmms-v1 && $phase =~ ^(building|active|retired)$ && $gen =~ ^[1-9][0-9]{0,7}$ && -z $extra ]] || fail 'bad controller state'
     group=$base/g$gen
 }
 nodes=(ta tb tc)
@@ -62,7 +64,7 @@ stop_group(){
         if [[ ! -e $d && $mode == stop ]]; then continue; fi
         verify_dir "$d"
         if [[ -f $d/postmaster.pid ]]; then
-            local_pg pg_ctl -D "$d" -m fast -w stop >/dev/null
+            local_pg pg_ctl -D "$d" -m fast -w -t 240 stop >/dev/null
         fi
         [[ ! -e $d/postmaster.pid ]] || fail 'old transport still running'
         if [[ $mode == retire ]]; then
@@ -97,40 +99,8 @@ routed(){
     PGSYSCONFDIR="$group" "$bin" run --once --peers "$peers" --via "$via"
 }
 
-# Pin the ordered business service mapping before publishing. When a database
-# is offline only reconcile the reachable, previously identified pair.
-check_peers(){
-    local s row i=0 cluster='' live='' id
-    local -a ids=() expected=()
-    if [[ -f $base/identity ]]; then
-        read -ra expected <"$base/identity"
-        [[ ${#expected[@]} == 5 && ${expected[0]} == "$peers" ]] || fail 'service mapping changed'
-    elif [[ $phase != building || $gen != 1 ]]; then
-        fail 'missing pinned identities'
-    fi
-    for s in "${services[@]}"; do
-        i=$((i+1))
-        if ! row=$(psql -XqAtw -v ON_ERROR_STOP=1 -d "service=${s#@}" -c "
-                SELECT node_id,group_id FROM pgmms.node,pgmms.mesh
-                WHERE EXISTS(SELECT FROM pgmms.members WHERE member_id=node_id AND state='active')" 2>/dev/null); then
-            continue
-        fi
-        [[ $row =~ ^[0-9a-f-]{36}\|[0-9a-f-]{36}$ ]] || fail 'unknown business identity'
-        id=${row%%|*}
-        if [[ -z $cluster ]]; then cluster=${row#*|}; fi
-        [[ $cluster == "${row#*|}" && " ${ids[*]} " != *" $id "* ]] || fail 'wrong group or repeated identity'
-        if ((${#expected[@]})); then
-            [[ ${expected[i]} == "$id" && ${expected[4]} == "$cluster" ]] || fail 'business identity changed'
-        fi
-        ids+=("$id")
-        live="${live:+$live,}$s"
-    done
-    if ((${#ids[@]} != 3)); then
-        if ((${#ids[@]} == 2 && ${#expected[@]} == 5)); then "$bin" run --once --peers "$live"; fi
-        fail 'incomplete business group, no cutover'
-    fi
-    if ((!${#expected[@]})); then save "$base/identity" "$peers ${ids[*]} $cluster"; fi
-}
+source "$here/membership.sh"
+source "$here/maintenance.sh"
 
 # The first direct round introduces the third peer. Require full agreement
 # on the three identities, retained batches and digests before any cutover.
@@ -187,7 +157,7 @@ EOF
     fi
     verify_dir "$d"
     if ! local_pg pg_ctl -D "$d" status >/dev/null; then
-        local_pg pg_ctl -D "$d" -l "$d.log" -w start >/dev/null
+        local_pg pg_ctl -D "$d" -l "$d.log" -w -t 240 start >/dev/null
     fi
     [[ $(query "$n" "SELECT system_identifier FROM pg_control_system() WHERE current_setting('data_directory')='$d' AND current_setting('listen_addresses')='' AND to_regnamespace('pgmms') IS NULL") == "$(cat "$d.pgid")" ]] || fail 'unexpected database'
 }
@@ -233,7 +203,7 @@ health(){
 }
 
 probe(){
-    local token n i ok
+    local token n i=0 ok started=$SECONDS
     token=$(query ta 'SELECT gen_random_uuid()')
     [[ $token =~ ^[0-9a-f-]{36}$ ]] || fail 'invalid probe id'
     for n in "${nodes[@]}"; do
@@ -241,22 +211,27 @@ probe(){
             SELECT '$token',gen_random_uuid(),1,encode(sha256(convert_to(body::text,'UTF8')),'hex'),body
             FROM (SELECT jsonb_build_object('probe','$n') AS body) p" >/dev/null
     done
-    for i in {1..60}; do
+    # The replication slots can be active before the workers have replayed
+    # bootstrap WAL. Poll the original three tokens without republishing.
+    while ((SECONDS-started < 90)); do
+        i=$((i+1))
         ok=true
         for n in "${nodes[@]}"; do
             if [[ $(query "$n" "SELECT count(*)=3 AND string_agg(body->>'probe',',' ORDER BY body->>'probe')='ta,tb,tc'
                 AND bool_and(encode(sha256(convert_to(body::text,'UTF8')),'hex')=digest)
                 FROM pgmms_relay.packets WHERE group_id='$token'") != t ]]; then ok=false; break; fi
         done
-        if $ok; then return 0; fi
-        sleep .25
+        if $ok; then
+            echo "relay probe checks=$i elapsed=$((SECONDS-started))s" >&2
+            return 0
+        fi
+        if ((i<12)); then sleep .25; else sleep 1; fi
     done
     fail 'bidirectional probe failed'
 }
 
 build_group(){
     local n config='' report
-    if ((gen>1)); then stop_group "$base/g$((gen-1))" retire; fi
     if [[ ! -d $group ]]; then mkdir -m 700 "$group"; fi
     owned "$group" || fail 'unsafe generation directory'
     for n in "${nodes[@]}"; do
@@ -290,29 +265,61 @@ dbname=postgres
 once(){
     local n state
     read_state
-    check_peers
+    if [[ $action == bind || $action == retire ]]; then
+        [[ $phase == active && ! -e $base/retirement && ! -e $group/maintenance ]] || fail 'cannot bind this generation'
+        for n in "${nodes[@]}"; do start_node "$n"; done
+        [[ $(health) == ready ]] || fail 'membership change requires three healthy relays'
+        checkpoint
+    fi
+    if [[ ! -e $base/control ]]; then enroll; fi
+    read_pins
+    if [[ $action == retire ]]; then retire_member "$3"; fi
+    if [[ $phase == retired || -e $base/retirement ]]; then
+        [[ $phase != building ]] || fail 'retirement during bootstrap'
+        finish_retirement
+        return
+    fi
     if [[ $phase == active ]]; then
+        if [[ $action == bind ]]; then pin_members; fi
+        check_peers
         owned "$group" || fail 'invalid active generation'
         for n in "${nodes[@]}"; do start_node "$n"; done
-        state=$(health)
-        case "$state" in
-            ready) routed; return ;;
-            lost) echo "relay generation=$gen wal_removed" >&2 ;;
-            waiting) direct; fail 'relay not ready, no rebuild authorized' ;;
-            *) fail 'unverified relay membership or slot state' ;;
-        esac
+        if [[ -e $group/maintenance ]]; then
+            [[ $incomplete == false ]] || fail 'incomplete maintenance group'
+            repair
+        else
+            state=$(health)
+            [[ $state != unverified ]] || fail 'unverified relay membership or slot state'
+            if $incomplete; then
+                if [[ $live == *,* ]]; then "$bin" run --once --peers "$live"; fi
+                fail 'incomplete business group, no cutover'
+            fi
+            case "$state" in
+                ready) routed; return ;;
+                lost) echo "relay generation=$gen wal_removed" >&2 ;;
+                waiting) direct; fail 'relay not ready, no rebuild authorized' ;;
+                *) fail 'unverified relay state' ;;
+            esac
+            direct
+            checkpoint
+            [[ $(health) == lost ]] || fail 'loss no longer confirmed'
+            plan_repair
+            repair
+        fi
     fi
+    if ((gen>1)); then
+        verify_previous
+        stop_group "$base/g$((gen-1))" retire
+    fi
+    pin_members
+    check_peers
+    [[ $incomplete == false ]] || fail 'incomplete business group during bootstrap'
     direct
     checkpoint
-    if [[ $phase == active ]]; then
-        [[ $(health) == lost ]] || fail 'loss no longer confirmed'
-        save "$base/state" "pgmms-v1 building $((gen+1))"
-        read_state
-    fi
     build_group
 }
 
-if [[ $1 == once ]]; then once; exit; fi
+if [[ $action != run ]]; then once "$@"; exit; fi
 # The parent owns the lock across retries. Run each attempt with errexit,
 # including inside functions, and preserve the pending generation on failure.
 trap 'stop_all; exit 0' TERM INT

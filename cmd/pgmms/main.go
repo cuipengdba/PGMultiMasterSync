@@ -18,7 +18,7 @@ import (
 	"github.com/cuipengdba/PGMultiMasterSync/internal/db"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 const help = `PGMultiMasterSync | 多主同步预览版
 
   pgmms doctor --db shop [--table public.items]
@@ -37,6 +37,7 @@ const help = `PGMultiMasterSync | 多主同步预览版
 join 需要空库。sync 执行一轮双向同步，远端可使用 @服务名。
 设置 PGMMS_ARCHIVE 指向已有私有目录，sync 和 run 将归档新传输并尝试修复缺包。
 archive 校验并补存已有封包。目录绝对路径，权限 0700，仅支持 Linux。
+托管组用 deploy/pgactive/managed.sh 统一运行。status 可检查成员状态和控制器代次。
 仅发起节点可裁决。--export 会输出两份敏感原始事务，请重定向至受保护文件。`
 
 var (

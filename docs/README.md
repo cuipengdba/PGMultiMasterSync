@@ -5,6 +5,7 @@
 | 我想做什么 | 文档 |
 |---|---|
 | 双向同步、冲突与追赶 | [同步实验](SYNC.md) · [直传协议](protocol.md) |
+| 处理成员异常、重入、退役和 v0.6 升级 | [托管节点重入与退役](MEMBERSHIP.md) |
 | 归档已封包的事务、按回执恢复历史 | [本地归档](ARCHIVE.md) · [缺包实测](acceptance/archive.md) |
 | 查看冲突、选择保留的版本或升级旧组 | [人工裁决](SYNC.md#人工裁决) · [三台虚拟机验证](acceptance/conflicts.md) |
 | 核对独立 pgactive 通道和 WAL 失效实验 | [传输实验与复现](../deploy/pgactive/README.md) |

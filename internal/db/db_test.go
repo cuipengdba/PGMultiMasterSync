@@ -17,6 +17,25 @@ func TestDecisionInstall(t *testing.T) {
 	}
 }
 
+func TestControllerIdentity(t *testing.T) {
+	const id = "f52cbe60-f53c-49b5-b73c-65580b504778"
+	for _, epoch := range []string{"/1", "/99999999"} {
+		if !controlID.MatchString(id + epoch) {
+			t.Fatal("valid controller binding refused")
+		}
+	}
+	for _, bad := range []string{"", id, id + "/0", id + "/01", id + "/100000000",
+		id + "/-1", id + "/1\n", id + "/1'", id + "/1;SELECT 1", id + "0/1"} {
+		if controlID.MatchString(bad) {
+			t.Fatal("accepted invalid controller identity")
+		}
+	}
+	install, err := script("init")
+	if err != nil || bytes.Count(install, []byte("CREATE TABLE pgmms.controller (")) != 1 {
+		t.Fatal("missing controller upgrade", err)
+	}
+}
+
 func TestHistoryBeforeSeal(t *testing.T) {
 	for _, name := range []string{"invite", "snapshot", "export", "resolve"} {
 		b, err := script(name)

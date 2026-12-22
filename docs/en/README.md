@@ -16,6 +16,8 @@ Only grant DML permissions to writers. Protect the event log as you protect busi
 
 ## Transport tests
 
+For v0.6.0, follow the [managed membership and upgrade steps](MEMBERSHIP.md) first. Existing groups require `init` on each database. A managed v0.5.0 group must also bind its original controller. If the controller loses the response to an automatic relay detach, it checks the task and its database receipt before continuing. Unexplained removals block recovery. A retired member cannot publish again.
+
 Before starting v0.5.0 with an existing group, [install the receipt table and backfill history](ARCHIVE.md#upgrade-from-v040). Set `PGMMS_ARCHIVE` to a private directory outside the relay tree for automatic recovery. In a [three-VM exercise](../acceptance/archive.md), a relay lost its required WAL while C lost an archived source packet. Rebuilding stayed blocked until the matching file returned. The second generation survived a failed initialization attempt and handled all six directions with 12 matching packets on each business database.
 
 Use this preview in a disposable Linux environment. Keep pgactive out of the three business databases. The [managed controller](../../deploy/pgactive/managed.sh) creates three private PostgreSQL 18.7 clusters on one machine. It needs pgactive 2.1.10, Bash, GNU coreutils, flock and the PG18 binaries on PATH. Use a dedicated unprivileged Linux account. Configure the [service file](../../configs/pg_service.conf.example) and a 0600 password file. Stop the previous polling process first.

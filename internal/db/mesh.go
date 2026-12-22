@@ -9,16 +9,20 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 )
 
 // Read the embedded templates by fixed names only. The wire never carries SQL.
 func script(name string) ([]byte, error) {
+	if name == "archive_info" {
+		name = "hello"
+	}
 	b, err := queries.ReadFile("sql/" + name + ".sql")
 	if err != nil {
 		return nil, err
 	}
-	for _, part := range []string{"mesh", "version", "apply", "decision", "bootstrap", "receipts", "check_history"} {
+	for _, part := range []string{"mesh", "version", "apply", "decision", "bootstrap", "receipts", "check_history", "controller"} {
 		marker := []byte("-- include " + part + ".sql")
 		if bytes.Contains(b, marker) {
 			src, e := queries.ReadFile("sql/" + part + ".sql")
@@ -30,6 +34,8 @@ func script(name string) ([]byte, error) {
 	}
 	return b, nil
 }
+
+var controlID = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/[1-9][0-9]{0,7}$`)
 
 // Send values via stdin. Secrets and row images are never command-line
 // arguments or SQL literals. Refuse a malformed server response.
@@ -71,9 +77,17 @@ SET LOCAL row_security=off;
 SET LOCAL client_min_messages=warning;
 `)
 	switch action {
-	case "invite", "snapshot", "hello", "export", "receive", "conflicts", "resolve", "archive", "missing", "restore":
+	case "invite", "snapshot", "hello", "export", "receive", "conflicts", "resolve", "archive_info", "archive", "missing", "restore":
 		// Refuse old handlers before redeeming an invitation or moving data.
 		sql.WriteString("SELECT barrier, edits FROM pgmms.versions,pgmms.receipts LIMIT 0;\n")
+		if action != "conflicts" {
+			control := os.Getenv("PGMMS_CONTROL")
+			if control != "" && !controlID.MatchString(control) {
+				return nil, errors.New("invalid controller identity")
+			}
+			// Fixed action names and a strictly validated UUID/generation only.
+			fmt.Fprintf(&sql, "DO $$ BEGIN PERFORM pgmms.authorize('%s','%s'); END $$;\n", action, control)
+		}
 	}
 	if action == "pull" {
 		// Polling passes only the group, origin and batch range. Bind a single
@@ -197,8 +211,8 @@ type Result struct {
 	Unresolved int        `json:"unresolved"`
 }
 
-func inspect(ctx context.Context, database string, store *packetStore) (hello, error) {
-	data, err := exchange(ctx, database, "hello", nil, nil)
+func inspect(ctx context.Context, database string, store *packetStore, action string) (hello, error) {
+	data, err := exchange(ctx, database, action, nil, nil)
 	if err != nil {
 		return hello{}, err
 	}
@@ -220,7 +234,7 @@ func inspect(ctx context.Context, database string, store *packetStore) (hello, e
 		if err != nil {
 			return h, err
 		}
-		fresh, err := inspect(ctx, database, nil)
+		fresh, err := inspect(ctx, database, nil, action)
 		if err != nil {
 			return h, err
 		}
@@ -325,11 +339,11 @@ func SyncVia(ctx context.Context, left, right string, pair RelayPair) (Result, e
 		}
 		defer store.Close()
 	}
-	a, err := inspect(ctx, left, store)
+	a, err := inspect(ctx, left, store, "hello")
 	if err != nil {
 		return result, err
 	}
-	b, err := inspect(ctx, right, store)
+	b, err := inspect(ctx, right, store, "hello")
 	if err != nil {
 		return result, err
 	}

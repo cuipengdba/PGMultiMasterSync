@@ -2,6 +2,13 @@
 
 [中文](CHANGELOG.md)
 
+## v0.6.0 · Managed membership preview
+
+- [Managed groups](docs/en/MEMBERSHIP.md) pin the controller, physical endpoint and relay generation. Stale generations and copied databases fail the transfer checks.
+- After verified WAL loss, the controller checks business histories and records maintenance before detaching an affected relay. The detach and receipt commit together. An unexplained removal blocks rebuilding.
+- `managed.sh retire` permanently excludes a non-founder. The survivors exchange changes directly. Upgrade each database with `init` and use `bind` for an existing managed group.
+- Unsigned single-controller preview for isolated labs. Cross-controller consensus, credential revocation, offline schema changes and the continuous 72-hour run remain outstanding.
+
 ## v0.5.0 · Archive and recovery preview
 
 - Set `PGMMS_ARCHIVE` to [archive packets before delivery](docs/en/ARCHIVE.md). Backfill sealed history with `pgmms archive --db @a`. Sync can restore missing packets while preserving each database's local receipt and conflict state.

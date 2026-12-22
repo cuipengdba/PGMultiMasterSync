@@ -90,7 +90,7 @@ func Archive(ctx context.Context, database, path string) (ArchiveReport, error) 
 		return result, err
 	}
 	defer store.Close()
-	h, err := inspect(ctx, database, store)
+	h, err := inspect(ctx, database, store, "archive_info")
 	if err != nil {
 		return result, err
 	}
