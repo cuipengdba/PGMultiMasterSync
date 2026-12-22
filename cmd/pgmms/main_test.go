@@ -22,6 +22,7 @@ func TestLocalCommands(t *testing.T) {
 }
 func TestInvalidInputDoesNotConnect(t *testing.T) {
 	for _, args := range []string{
+		"run --peers @a,@b --baseline=", "run --peers @a,@b --baseline bad",
 		"baseline --peers @a", "baseline --peers @a,@a", "baseline --peers @a,@b --check=",
 		"baseline --peers @a,@b --check ../private", "baseline --peers @a,@b --dir relative",
 		"init --db shop --node A", "init --table public.items --db shop",

@@ -21,6 +21,7 @@ type keyState struct {
 }
 
 type observation struct {
+	Missing        []ticket
 	Node, Endpoint string
 	Scope          baselineScope
 	History        *bool
@@ -155,6 +156,15 @@ func measure(base baseline, views []observation) (BaselineReport, error) {
 	return r, nil
 }
 
+func (s *packetStore) loadBaseline(id string) (baseline, error) {
+	var base baseline
+	raw, err := s.readObject(id, ".baseline", archiveLimit)
+	if err != nil || json.Unmarshal(raw, &base) != nil {
+		return baseline{}, errBaseline
+	}
+	return base, nil
+}
+
 // Baseline publishes a content-addressed agreement only if every active
 // member supplied the same clean state. With an ID it only reads and compares.
 func Baseline(ctx context.Context, peers []string, path, id string) (BaselineReport, error) {
@@ -166,9 +176,9 @@ func Baseline(ctx context.Context, peers []string, path, id string) (BaselineRep
 	}
 	defer store.Close()
 	if id != "" {
-		raw, err := store.readObject(id, ".baseline", archiveLimit)
-		if err != nil || json.Unmarshal(raw, &base) != nil {
-			return empty, errBaseline
+		base, err = store.loadBaseline(id)
+		if err != nil {
+			return empty, err
 		}
 	}
 	views, err := observations(ctx, peers)

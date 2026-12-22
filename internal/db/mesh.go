@@ -22,7 +22,7 @@ func script(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, part := range []string{"mesh", "version", "migration", "isolation", "shadow", "advance", "seal", "authorize", "apply", "decision", "bootstrap", "receipts", "check_history", "controller"} {
+	for _, part := range []string{"mesh", "version", "migration", "isolation", "shadow", "advance", "seal", "authorize", "apply", "decision", "bootstrap", "receipts", "check_history", "controller", "witness"} {
 		marker := []byte("-- include " + part + ".sql")
 		if bytes.Contains(b, marker) {
 			src, e := queries.ReadFile("sql/" + part + ".sql")
@@ -61,7 +61,7 @@ func exchange(ctx context.Context, database, action string, input []byte, init *
 		sql.Write(pre)
 		sql.WriteString("BEGIN;\n")
 		src = post
-	} else if action == "snapshot" || action == "baseline" {
+	} else if action == "snapshot" || action == "baseline" || action == "before" || action == "prove" {
 		sql.WriteString("BEGIN ISOLATION LEVEL REPEATABLE READ;\n")
 	} else if action == "pull" {
 		sql.WriteString("BEGIN READ ONLY;\n")
@@ -78,7 +78,7 @@ SET LOCAL client_min_messages=warning;
 SET LOCAL pgmms.client='7';
 `)
 	switch action {
-	case "invite", "snapshot", "baseline", "hello", "export", "receive", "conflicts", "resolve", "archive_info", "archive", "missing", "rescue", "rebuild", "restore", "migrate", "changes", "upgrade":
+	case "invite", "snapshot", "baseline", "before", "prove", "hello", "export", "receive", "conflicts", "resolve", "archive_info", "archive", "missing", "rescue", "rebuild", "restore", "migrate", "changes", "upgrade":
 		// Refuse old handlers before redeeming an invitation or moving data.
 		sql.WriteString("SELECT barrier, edits FROM pgmms.versions,pgmms.receipts LIMIT 0;\n")
 		if action != "conflicts" {

@@ -44,7 +44,8 @@ psql -X -d pgmms_demo -c \
 | `pgmms doctor --db shop [--table public.items]` | 只读检查版本、只读状态、内部模式冲突和可选的表类型、列、主键。最终授权与加锁结果由 init 判断 |
 | `pgmms init --db shop --node A --table public.items` | 原子创建本地节点与一张表的捕获规则。相同参数重复执行返回 `initialized: false`。追加表时沿用同一节点名和部署角色 |
 | `pgmms status --db shop` | 检查本地注册、列结构、主键、触发器、事务回执及缺包数量。远端状态需另行核对 |
-| `pgmms baseline --peers @a,@b,@c` | v0.8 开发版新增。健康时保存[共同基线](BASELINE.md)，用 `--check` 加摘要进行只读对账 |
+| `pgmms run --peers @a,@b,@c --baseline SHA256` | 用 `PGMMS_ARCHIVE` 目录中的[健康基线](RECOVERY.md)作为普通补包失败后的恢复依据 |
+| `pgmms baseline --peers @a,@b,@c` | v0.8.0 新增。健康时保存[共同基线](BASELINE.md)，用 `--check` 加摘要进行只读对账 |
 | `pgmms archive --db shop` | 使用 `PGMMS_ARCHIVE` 核对已封包的历史，补存归档，并按本地回执尝试恢复缺包。见[归档说明](ARCHIVE.md) |
 | `pgmms version` | 显示当前开发版本 |
 

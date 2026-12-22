@@ -211,6 +211,31 @@ if [[ $scenario == ddl ]]; then
     done
     [[ $(business) == "$identity" && $(cat "$base/state") == 'pgmms-v1 active 1' ]]
     echo 'PASS: six pgactive paths after migration, peer restored legacy packet and archive without replay'
+    # Rebuild a new transaction from the agreed baseline while using
+    # the real managed controller for the subsequent retry and delivery.
+    ctl="$(cut -d' ' -f1 "$base/control")/1"
+    agreed=$(PGMMS_CONTROL="$ctl" "$PGMMS" baseline --peers @a,@b,@c |
+        grep -oE '"baseline":"[0-9a-f]{64}"'|cut -d'"' -f4)
+    [[ $agreed =~ ^[a-f0-9]{64}$ ]]
+    sql a "UPDATE items SET label='managed-proof' WHERE id=2"
+    PGMMS_CONTROL="$ctl" "$PGMMS" sync --db @a --peer @b >/dev/null
+    ref=$(sql a 'SELECT digest FROM pgmms.packets,pgmms.node WHERE origin=node_id ORDER BY batch DESC LIMIT 1')
+    [[ $ref =~ ^[a-f0-9]{64}$ ]]
+    mv "vault/$ref.pgmms" withheld-proof
+    for n in a b;do
+        [[ $(sql "$n" "DELETE FROM pgmms.packets WHERE digest='$ref' RETURNING 1") == 1 ]]
+    done
+    sql a "DELETE FROM pgmms.outbox WHERE txid::text=(SELECT tx FROM pgmms.receipts WHERE digest='$ref')"
+    report=$(PGMMS_BASELINE="$agreed" once)
+    grep -q '"baseline_retry":true' <<<"$report"
+    grep -q '"path":"pgactive"' <<<"$report"
+    cmp withheld-proof "vault/$ref.pgmms"
+    PGMMS_CONTROL="$ctl" "$PGMMS" baseline --peers @a,@b,@c --check "$agreed" >checked
+    grep -q '"ok":true' checked
+    for n in a b c;do
+        [[ $(sql "$n" "SELECT label='managed-proof' AND pgmms.receipts_match() FROM items WHERE id=2") == t ]]
+    done
+    echo 'PASS: bound controller recovered an absent transaction and delivered via pgactive'
     exit 0
 fi
 if [[ $scenario != wal ]]; then

@@ -72,6 +72,11 @@ SELECT jsonb_build_object(
             OR p.body->>'batch' IS DISTINCT FROM p.batch::text OR p.body->>'tx' IS DISTINCT FROM p.tx
             OR NOT EXISTS(SELECT FROM pgmms.members m WHERE m.member_id=p.origin)),
     'unresolved',(SELECT count(*) FROM pgmms.receipts WHERE state<>'applied'),
+    'missing',coalesce((SELECT jsonb_agg(to_jsonb(t) ORDER BY t.origin,t.batch) FROM (
+        SELECT a.origin,a.batch,a.tx,a.digest FROM pgmms.receipts a
+        WHERE NOT EXISTS(SELECT FROM pgmms.packets p WHERE p.origin=a.origin AND p.batch=a.batch)
+        ORDER BY a.origin,a.batch LIMIT 257
+    ) t),'[]'),
     'pending',coalesce((SELECT jsonb_object_agg(tx,events) FROM waiting),'{}'),
     'receipts',coalesce((SELECT jsonb_object_agg(origin::text,stamps) FROM receipt_sets),'{}'),
     'rows',coalesce((SELECT jsonb_object_agg(token,jsonb_build_object('stamp',stamp,'kind',kind,'clock',clock))

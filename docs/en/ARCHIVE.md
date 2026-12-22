@@ -30,7 +30,7 @@ The standalone `archive` command also accepts `--dir` for that invocation. It tr
 
 ## Recovery from a peer
 
-The v0.8 development build checks the current peer automatically during `sync`, `run` and managed synchronization. In v0.7.0, run `archive` on the surviving peer first. The standalone archive command only accesses the specified database.
+The v0.8.0 preview checks the current peer automatically during `sync`, `run` and managed synchronization. In v0.7.0, run `archive` on the surviving peer first. The standalone archive command only accesses the specified database.
 
 A local receipt is required. If no archive is configured or a file is absent, the other active member can supply the exact bytes. Both members must recognize each other and agree on group, coordinator and registered schema. Existing corrupt files, symlinks and inaccessible directories still block recovery. The controller verifies the entire set and, when configured, saves missing files before restoring the database. The receiver keeps its own conflict and waiting states. The optional `from_peer` field counts the subset of `restored` obtained from this peer.
 
@@ -38,7 +38,7 @@ One attempt uses one peer plus any local archive. When the set is incomplete the
 
 ## Rebuilding from the writer
 
-When both sides lack a packet and its archive is absent, the v0.8 development build can reconstruct normal DML during synchronization if the original writer is one of the two endpoints. The optional `from_outbox` count is included in `restored` and excludes intact peer copies.
+When both sides lack a packet and its archive is absent, the v0.8.0 preview can reconstruct normal DML during synchronization if the original writer is one of the two endpoints. The optional `from_outbox` count is included in `restored` and excludes intact peer copies.
 
 The writer must have its applied receipt and all original events. The original transaction number, batch, event order, parent clocks and row images are preserved. The code checks up to eight recent positive schema revisions, revision zero and the earlier encoding without a revision field. Only a complete match to the original digest is accepted. This path cannot reconstruct decisions. Preserve the databases and archives when no encoding matches or the source evidence is gone. [Test results](../acceptance/outbox-recovery.md) cover a missing transaction and later schema changes.
 
@@ -54,4 +54,4 @@ Stop old workers and back up every database. Repeat `init` on each database with
 - For `archive-unavailable`, check mounting, permissions, space, integrity and recovery limits. Preserve damaged files. Restore the original archive before retrying.
 - For `history-gap`, preserve all databases and archives. Without reliable evidence, keep joins, decisions and pruning paused for affected members.
 
-Files use the original packet SHA-256 followed by `.pgmms` and mode 0600. A packet may be up to 64 MiB. A single database repair is atomic for at most 256 missing packets totaling at most 64 MiB. Recovery requires the original local receipts and matching identities. It never imports arbitrary files into an empty database. Checksums cannot authenticate simultaneous changes to the database and the archive. Maintain independent backups. [Common baselines](BASELINE.md) support read-only comparison in the development build. Automatic pruning, remote archives and baseline repair are pending.
+Files use the original packet SHA-256 followed by `.pgmms` and mode 0600. A packet may be up to 64 MiB. A single database repair is atomic for at most 256 missing packets totaling at most 64 MiB. Recovery requires the original local receipts and matching identities. It never imports arbitrary files into an empty database. Checksums cannot authenticate simultaneous changes to the database and the archive. Maintain independent backups. [Common baselines](BASELINE.md) support read-only comparison and [optional recovery](RECOVERY.md) when the original receipt and required versions survive. Automatic pruning and remote archives are pending.

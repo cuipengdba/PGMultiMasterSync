@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.en.md) · [发布包](https://github.com/cuipengdba/PGMultiMasterSync/releases)
 
+## v0.8.0 · 共同基线与历史恢复预览
+
+- 增加同伴补包和按来源事件重建，恢复时保留目标的等待与冲突状态。
+- `pgmms baseline` 保存全体活动成员共同确认的基线，`--check` 按主键分块检查行版本和删除证据。
+- `run --baseline` 可在缺少原包和来源事件时按回执重建普通事务，先归档后重试。已验证中断续跑和并发冲突整笔回滚。
+- [逐库升级](docs/RECOVERY.md)会为回执补入原事件编号。只适用于小型隔离测试，未完成连续 72 小时验收。
+
 ## v0.7.0 · 离线结构迁移预览
 
 - [受控迁移](docs/MIGRATIONS.md)支持加可空列、非主键列改名和无损扩宽。重连时先封存旧写入，按版本和列 ID 转换。旧事务仍按原始摘要核验。

@@ -93,7 +93,8 @@ SELECT NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='pgmms.versions'::reg
 \if :setup_history
 -- include version.sql
 \endif
-SELECT to_regclass('pgmms.receipts') IS NULL AS setup_receipts \gset
+SELECT NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid=to_regclass('pgmms.receipts')
+    AND attname='event_ids' AND NOT attisdropped) AS setup_receipts \gset
 \if :setup_receipts
 -- include receipts.sql
 \endif

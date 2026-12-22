@@ -2,7 +2,7 @@
 
 [English index](README.md) · [中文](../BASELINE.md) · [Recovery](ARCHIVE.md) · [Three-guest results](../acceptance/baseline.md)
 
-The v0.8 development branch adds `pgmms baseline` for small test groups. The v0.7.0 release does not include this command. Save an agreed state while the group is healthy. A later check can identify differences even when packet bodies are missing. Neither operation seals pending changes, advances counters, resolves conflicts or repairs rows.
+Version 0.8.0 adds `pgmms baseline` for small test groups. The v0.7.0 release does not include this command. Save an agreed state while the group is healthy. A later check can identify differences even when packet bodies are missing. Neither operation seals pending changes, advances counters, resolves conflicts or repairs rows.
 
 ## Use
 
@@ -33,4 +33,4 @@ Exit code 0 means creation succeeded or the observed members agree. Code 1 indic
 
 Each database supplies a repeatable-read observation of rows, clocks, deletion records, receipts and visible pending events. The observations are sequential and do not form a distributed snapshot. Comparison uses up to 256 primary-key hash buckets per table. It scans all rows and transfers all key summaries before inspecting changed buckets. Files store hashes, clocks and sensitive metadata. They cannot restore original rows.
 
-Each database is limited to 16,384 keys including tombstones, 16,384 receipts, 16,384 packets and 16,384 pending transactions. Observations and files are each limited to 64 MiB. Paged scans, automatic repair and resumable execution are pending.
+Each database is limited to 16,384 keys including tombstones, 16,384 receipts, 16,384 packets and 16,384 pending transactions. Observations and files are each limited to 64 MiB. Paged scans are pending. For verified recovery and retry, see [recovery from an agreed baseline](RECOVERY.md).

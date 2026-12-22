@@ -2,6 +2,13 @@
 
 [中文](CHANGELOG.md)
 
+## v0.8.0 · Baseline and history recovery preview
+
+- Recover missing packet bodies from peers or complete origin events, preserving local conflict and waiting states.
+- Save agreed baselines and check row versions and tombstones in primary-key hash buckets.
+- Use `run --baseline` to reconstruct verifiable ordinary transactions, archive before retry and retain concurrent edits on conflict.
+- [Upgrade all members](docs/en/RECOVERY.md) to record original event positions. For isolated testing only. The 72-hour test is still pending.
+
 ## v0.7.0 · Offline schema migration preview
 
 - [Coordinator migrations](docs/en/MIGRATIONS.md) support nullable additions, renames and lossless widening. Returning peers seal old writes and translate by stable column ID.
