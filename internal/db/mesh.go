@@ -51,6 +51,7 @@ func exchange(ctx context.Context, database, action string, input []byte, init *
 	if err != nil {
 		return nil, err
 	}
+	bind := action == "pull" || action == "hello" || action == "archive_info"
 	var sql, stdout bytes.Buffer
 	if action == "init" {
 		sql.WriteString("\\set joining on\n")
@@ -63,7 +64,7 @@ func exchange(ctx context.Context, database, action string, input []byte, init *
 		src = post
 	} else if action == "snapshot" || action == "baseline" || action == "before" || action == "prove" {
 		sql.WriteString("BEGIN ISOLATION LEVEL REPEATABLE READ;\n")
-	} else if action == "pull" {
+	} else if bind {
 		sql.WriteString("BEGIN READ ONLY;\n")
 	} else {
 		sql.WriteString("BEGIN;\n")
@@ -90,9 +91,11 @@ SET LOCAL pgmms.client='7';
 			fmt.Fprintf(&sql, "DO $$ BEGIN PERFORM pgmms.authorize('%s','%s'); END $$;\n", action, control)
 		}
 	}
-	if action == "pull" {
-		// Polling passes only the group, origin and batch range. Bind a single
-		// protocol parameter instead of writing temp objects on every poll.
+	if bind {
+		// Read-only inventories and relay polls take a single bound parameter.
+		if input == nil {
+			input = []byte("{}")
+		}
 		sql.Write(src)
 		sql.WriteString("\n\\bind '")
 		sql.WriteString(base64.StdEncoding.EncodeToString(input))
@@ -108,7 +111,7 @@ SET LOCAL pgmms.client='7';
 		}
 		sql.WriteString("\n\\.\nCREATE FUNCTION pg_temp.input() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT convert_from(decode(data,'base64'),'UTF8')::jsonb FROM pg_temp.pgmms_input $$;\n")
 	}
-	if action != "pull" {
+	if !bind {
 		sql.Write(src)
 	}
 	if action != "init" {
@@ -174,6 +177,7 @@ func Join(ctx context.Context, target, source, label, token string) (json.RawMes
 type hello struct {
 	Node, Group, Manifest, Coordinator string
 	Received                           map[string]int64
+	History                            map[string]string
 	Active                             map[string]bool
 	Through                            int64
 	Pending                            *bool
@@ -223,8 +227,8 @@ type Result struct {
 	Unresolved int        `json:"unresolved"`
 }
 
-func inspect(ctx context.Context, database string, store *packetStore, action, peer string) (hello, error) {
-	data, err := exchange(ctx, database, action, nil, nil)
+func inventory(ctx context.Context, database, action string, limits []byte) (hello, error) {
+	data, err := exchange(ctx, database, action, limits, nil)
 	if err != nil {
 		return hello{}, err
 	}
@@ -237,6 +241,17 @@ func inspect(ctx context.Context, database string, store *packetStore, action, p
 	}
 	if !h.Active[h.Node] || !h.Active[h.Coordinator] {
 		return h, errors.New("inactive node or coordinator")
+	}
+	if h.Contiguous && !h.hasDigests() {
+		return h, errHistory
+	}
+	return h, nil
+}
+
+func inspect(ctx context.Context, database string, store *packetStore, action, peer string) (hello, error) {
+	h, err := inventory(ctx, database, action, nil)
+	if err != nil {
+		return h, err
 	}
 	if !h.Contiguous {
 		if store == nil && peer == "" {
@@ -266,7 +281,7 @@ func deliver(ctx context.Context, from, to string, source, target hello, pair Re
 	}
 	start := target.Received[source.Node]
 	if start > source.Through {
-		return d, errors.New("receiver ahead of sender history")
+		return d, errRegressed
 	}
 	if source.idleFor(target) {
 		return d, nil
@@ -349,7 +364,7 @@ func refreshIfBehind(ctx context.Context, database string, source, target hello)
 		return hello{}, err
 	}
 	if !source.acceptsRefresh(fresh, required) {
-		return hello{}, errors.New("receiver ahead of sender history")
+		return hello{}, errRegressed
 	}
 	return fresh, nil
 }
@@ -365,6 +380,89 @@ func (h hello) acceptsRefresh(fresh hello, required int64) bool {
 		}
 	}
 	return true
+}
+
+// If both inventories end at the same batch, their full digests suffice.
+// Otherwise request all shorter, nonempty prefixes in one read on the
+// longer side. Include third-party origins shared by this pair.
+func checkPrefixes(ctx context.Context, database string, h, peer hello) error {
+	limits := make(map[string]int64)
+	for origin, digest := range h.History {
+		other := peer.position(origin)
+		if other == 0 {
+			continue
+		}
+		switch n := h.position(origin); {
+		case n == other && digest != peer.History[origin]:
+			return errDiverged
+		case n > other:
+			limits[origin] = other
+		}
+	}
+	if len(limits) == 0 {
+		return nil
+	}
+	req, err := json.Marshal(limits)
+	if err != nil {
+		return err
+	}
+	fresh, err := inventory(ctx, database, "hello", req)
+	if err != nil {
+		return err
+	}
+	if !h.acceptsRefresh(fresh, h.Through) {
+		return errRegressed
+	}
+	for origin := range limits {
+		if fresh.History[origin] != peer.History[origin] {
+			return errDiverged
+		}
+	}
+	return nil
+}
+
+func (h hello) position(origin string) int64 {
+	if origin == h.Node {
+		return h.Through
+	}
+	return h.Received[origin]
+}
+
+func (h hello) hasDigests() bool {
+	if h.History == nil || h.Through > 0 && len(h.History[h.Node]) != 64 {
+		return false
+	}
+	for origin, through := range h.Received {
+		if origin == h.Node || through <= 0 || len(h.History[origin]) != 64 {
+			return false
+		}
+	}
+	for origin := range h.History {
+		if h.position(origin) <= 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// Verify both directions before the first export, including idle rounds
+// and schema catch-up. A restored origin may have reused a batch number.
+func verifyPair(ctx context.Context, left, right string, a, b hello) (hello, hello, error) {
+	if a.Group != b.Group || a.Coordinator != b.Coordinator || a.Node == b.Node {
+		return a, b, errors.New("peer identity or group mismatch")
+	}
+	a, err := refreshIfBehind(ctx, left, a, b)
+	if err != nil {
+		return a, b, err
+	}
+	b, err = refreshIfBehind(ctx, right, b, a)
+	if err != nil {
+		return a, b, err
+	}
+	if err = checkPrefixes(ctx, left, a, b); err != nil {
+		return a, b, err
+	}
+	return a, b, checkPrefixes(ctx, right, b, a)
 }
 
 func Sync(ctx context.Context, left, right string) (Result, error) {
@@ -393,6 +491,10 @@ func SyncVia(ctx context.Context, left, right string, pair RelayPair) (Result, e
 	result.Restored = a.restored + b.restored
 	result.FromPeer = a.fetched + b.fetched
 	result.FromOutbox = a.rebuilt + b.rebuilt
+	a, b, err = verifyPair(ctx, left, right, a, b)
+	if err != nil {
+		return result, err
+	}
 	if a.Manifest != b.Manifest {
 		if a.Revision > b.Revision {
 			b, err = catchUp(ctx, left, right, a, b)
@@ -402,16 +504,11 @@ func SyncVia(ctx context.Context, left, right string, pair RelayPair) (Result, e
 		if err != nil {
 			return result, err
 		}
-	}
-	// At most one extra inventory per side. deliver still rejects a gap
-	// if concurrent traffic advances either receiver again.
-	a, err = refreshIfBehind(ctx, left, a, b)
-	if err != nil {
-		return result, err
-	}
-	b, err = refreshIfBehind(ctx, right, b, a)
-	if err != nil {
-		return result, err
+		// An upgrade can seal outstanding transactions at the old revision.
+		a, b, err = verifyPair(ctx, left, right, a, b)
+		if err != nil {
+			return result, err
+		}
 	}
 	forward, err := deliver(ctx, left, right, a, b, pair, store)
 	if err != nil {

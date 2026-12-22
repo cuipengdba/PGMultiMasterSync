@@ -2,9 +2,14 @@
 -- commit watermark. Check the whole visible unsealed set, including late
 -- commits with smaller IDs. A count alone cannot prove a contiguous prefix.
 WITH blocked AS MATERIALIZED (SELECT pgmms.layout_blocks() AS layouts),
+-- Bind optional upper bounds for comparing a lagging peer. Only the
+-- digest is bounded. Never truncate the contiguity or receipt checks.
+limits AS MATERIALIZED (SELECT convert_from(decode($1::text,'base64'),'UTF8')::jsonb AS bounds),
 spans AS MATERIALIZED (
-    SELECT origin, count(*) AS n, max(batch) AS last
-    FROM pgmms.packets GROUP BY origin
+    SELECT origin, count(*) AS n, max(batch) AS last,
+        encode(sha256(convert_to(string_agg(digest,',' ORDER BY batch)
+            FILTER (WHERE batch <= coalesce((bounds->>origin::text)::bigint,batch)), 'UTF8')), 'hex') AS proof
+    FROM pgmms.packets,limits GROUP BY origin
 )
 SELECT jsonb_build_object(
     'node',node_id,'group',group_id,'manifest',pgmms.transfer_digest(),'revision',ddl_revision,
@@ -22,6 +27,7 @@ SELECT jsonb_build_object(
     'contiguous',NOT EXISTS(SELECT FROM spans WHERE n<>last)
         AND pgmms.receipts_match()
         AND coalesce((SELECT last FROM spans WHERE origin=node_id),0)=next_batch-1,
+    'history',coalesce((SELECT jsonb_object_agg(origin::text,proof) FROM spans),'{}'::jsonb),
     'received',coalesce((SELECT jsonb_object_agg(origin::text,last) FROM spans WHERE origin<>node_id),'{}'::jsonb),
     'unresolved',(SELECT count(*) FROM pgmms.packets WHERE state<>'applied'))
-FROM pgmms.node,pgmms.mesh,blocked;
+FROM pgmms.node,pgmms.mesh,blocked
