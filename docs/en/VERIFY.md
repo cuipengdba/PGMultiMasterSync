@@ -4,6 +4,8 @@
 
 Previews through v0.9.0 provide checksums only. The following procedure applies to official v1.x tags. The release verifier rejects development builds from main.
 
+The [development rehearsal](https://github.com/cuipengdba/PGMultiMasterSync/actions/runs/51100738688) signed [two files built from 70c2220](https://github.com/cuipengdba/PGMultiMasterSync/attestations/85271990). Verification passed for both originals and rejected the altered copies. Independent verification also rejected an incorrect commit and a release tag substituted for main.
+
 ## Downloaders
 
 Use an authenticated GitHub CLI, Bash and GNU coreutils on Linux amd64. Place the archive and SHA256SUMS in an empty directory. Independently confirm the tag and full 40-character commit ID. Run the script from a trusted source checkout before extracting anything. Set `SOURCE` to that checkout, and `TAG` and `COMMIT` to the verified release values.

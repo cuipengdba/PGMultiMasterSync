@@ -4,6 +4,8 @@
 
 v0.9.0 及之前的预览包只提供 SHA256SUMS。以下验签流程面向 v1.x 正式标签。主分支的开发包用于演练，不会被正式版验签脚本接受。
 
+[开发演练](https://github.com/cuipengdba/PGMultiMasterSync/actions/runs/51100738688)为 [70c2220 的两个文件](https://github.com/cuipengdba/PGMultiMasterSync/attestations/85271990)生成签名证明。两份原件均通过，改动后的副本均被拒绝。独立验签也拒绝了错误提交和用正式版标签代替 main 的请求。
+
 ## 下载者
 
 在 Linux amd64 上使用已登录的 GitHub CLI、Bash 和 GNU coreutils。将压缩包和 SHA256SUMS 放入同一空目录。先通过可信渠道核对标签及完整的 40 位提交号。使用已核对的源码检出中的脚本，在解压前执行以下命令。示例变量 `TAG` 与 `COMMIT` 来自发布记录，`SOURCE` 指向该检出。

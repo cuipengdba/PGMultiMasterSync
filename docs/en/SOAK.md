@@ -34,3 +34,11 @@ Each node inserts two rows, updates one and deletes the other in one transaction
 An unexpected route, duplicate, disconnection, controller exit, digest mismatch, a 120-second idle deadline breach or a sampling gap over the interval plus 120 seconds fails the run. Less than 1 GiB free on the controller filesystem also stops this experiment.
 
 Preserve original reports, timestamps, exit status and checksums. Require an uninterrupted run, unchanged software, a successful exit and the full duration. Revoke temporary access and credentials at the end. Short runs with `SOAK_SECONDS` and `SOAK_INTERVAL` (30–300 seconds for the interval) are rehearsals only. The original [steady-state harness](../../tests/soak.sh) remains available separately.
+
+## Interrupted run and recovery
+
+The [three-guest incident record](../acceptance/soak-recovery.md) covers a controller report timeout on sample 37. All three guests experienced high I/O pressure. A received 148 packets. B and C each received 147. Local ledgers and receipts were valid on every member even though the business rows differed. The run exited with code 1 and contributed no time to release acceptance.
+
+After clean shutdown, the original disks were retained and the same guests booted from three standalone SSD copies. Nine identity and data checks matched each guest's own pre-shutdown state. The operator restarted the original controller. It sent one missing transaction in each direction between B and C over pgactive. The next round was idle. All members matched at 716 rows, 112 tombstones, 148 packets, 148 receipts and 1,053 events.
+
+A fresh group started timing at 2026-12-22 16:36:56 UTC using [70c2220](https://github.com/cuipengdba/PGMultiMasterSync/commit/70c22203368d1af219f5976bd84acda979c09369). The restart and first sample passed. Full acceptance requires the complete 72-hour record.
