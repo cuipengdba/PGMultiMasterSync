@@ -22,6 +22,8 @@ The v0.7.0 preview reports `layout_ok` for each table and the entire database. A
 
 For an existing v0.8.0 group, see the [managed upgrade and rollback procedure](UPGRADE.md).
 
+See the [managed endurance test](SOAK.md) for the partition, restart and 72-hour workload procedure.
+
 In the [managed network rehearsal](../acceptance/managed-network.md), A and B exchanged 21 transactions directly while C was isolated. C kept writing locally and accepted a TCP write before catching up. All 45 catch-up deliveries and the next six used pgactive. All three databases ended with the same 605 rows, 37 applied packets and one tombstone. This was a single-controller test on three VMs sharing one host.
 
 For direct groups, see [physical backup, restore and divergent histories](BACKUP.md) and the [three-VM rehearsal](../acceptance/backup.md).

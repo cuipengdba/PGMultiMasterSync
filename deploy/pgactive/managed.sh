@@ -179,6 +179,7 @@ EOF
     verify_dir "$d"
     if ! local_pg pg_ctl -D "$d" status >/dev/null; then
         local_pg pg_ctl -D "$d" -l "$d.log" -w -t 240 start >/dev/null
+        restarted=true
     fi
     [[ $(query "$n" "SELECT system_identifier FROM pg_control_system() WHERE current_setting('data_directory')='$d' AND current_setting('listen_addresses')='' AND to_regnamespace('pgmms') IS NULL") == "$(cat "$d.pgid")" ]] || fail 'unexpected database'
 }
@@ -284,7 +285,8 @@ dbname=postgres
 }
 
 once(){
-    local n state
+    # start_node sets this flag only when this attempt started a postmaster.
+    local n state restarted=false wait_until attempts
     read_state
     if [[ $action == bind || $action == retire ]]; then
         [[ $phase == active && ! -e $base/retirement && ! -e $group/maintenance ]] || fail 'cannot bind this generation'
@@ -310,6 +312,17 @@ once(){
             repair
         else
             state=$(health)
+            # pg_ctl readiness precedes the pgactive workers. Give only a
+            # just-started, intact group time to reconnect its six slots.
+            # Never wait out WAL loss, a missing member or unknown state.
+            if $restarted && ! $incomplete && [[ $state == waiting ]]; then
+                wait_until=$((SECONDS+10))
+                for ((attempts=0; attempts<40 && SECONDS<wait_until; attempts++)); do
+                    sleep .25
+                    state=$(health)
+                    [[ $state == waiting ]] || break
+                done
+            fi
             [[ $state != unverified ]] || fail 'unverified relay membership or slot state'
             if $incomplete; then
                 if [[ $live == *,* ]]; then "$bin" run --once --peers "$live"; fi

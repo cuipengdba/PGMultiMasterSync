@@ -14,6 +14,10 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
+      - run: |
+          bash -n deploy/pgactive/managed.sh
+          bash -n tests/network.sh
+          python3 -B tests/network-checks.py
       - run: make test integration
       - run: make package
       - run: bash tests/package.sh

@@ -34,10 +34,10 @@ if [[ ${1:-} == --isolated ]]; then
     exit 0
 fi
 
-[[ $# == 1 && ( $1 == --lab || $1 == --managed ) && $PGMMS == /* && -x $PGMMS ]]
+[[ $# == 1 && ( $1 == --lab || $1 == --managed || $1 == --soak ) && $PGMMS == /* && -x $PGMMS ]]
 managed=false
 process='(pgmms)'
-if [[ $1 == --managed ]];then
+if [[ $1 == --managed || $1 == --soak ]];then
     managed=true
     process='(bash)'
     tests=$(cd "$(dirname "$0")" && pwd -P)
@@ -46,6 +46,11 @@ if [[ $1 == --managed ]];then
     [[ -r $manager && ! -e $base && ! -L $base && -r $tests/network-report.py ]]
     command -v python3 >/dev/null
     export PGMMS_PEERS=@a,@b,@c
+    if [[ $1 == --soak ]];then
+        python3 -B "$tests/managed-soak.py" --preflight
+        sha256sum "$PGMMS" "$tests"/{network.sh,network-report.py,managed-soak.py} \
+            "$tests"/../deploy/pgactive/{managed.sh,membership.sh,maintenance.sh,relay.sql} >program.sha
+    fi
 fi
 [[ $PGSERVICEFILE == /* && -r $PGSERVICEFILE && $PGPASSFILE == /* && -r $PGPASSFILE ]]
 [[ -z ${PGMMS_BASELINE:-} && ! -e ready && ! -e cut && ! -e offline && ! -e rounds.jsonl ]]
@@ -116,6 +121,7 @@ burst(){
 }
 
 if $managed;then
+    if [[ $1 == --soak ]];then date -u +%FT%TZ >exercise-start;fi
     bash "$manager" run "$base" >rounds.jsonl 2>worker.log &
 else
     "$PGMMS" run --peers @a,@b,@c --interval 1s >rounds.jsonl 2>worker.log &
@@ -217,3 +223,19 @@ if $managed;then
     python3 "$tests/network-report.py"
 fi
 echo 'PASS: one uninterrupted worker and three writable nodes after reconnect'
+if [[ $1 == --soak ]]; then
+    # The first controller and all three relays have exited. Restart the
+    # same generation without join, reseed, or a change of endpoint.
+    sha256sum -c --status program.sha
+    bash "$manager" run "$base" >soak.jsonl 2>soak-worker.log &
+    worker=$!
+    trap stop EXIT
+    python3 -B -u "$tests/managed-soak.py" "$worker"
+    alive
+    trap - EXIT
+    stop
+    for n in ta tb tc; do [[ ! -e $base/g1/$n/postmaster.pid ]]; done
+    sha256sum -c --status initial.sha program.sha
+    date -u +%FT%TZ >exercise-end
+    echo 'PASS: planned partition, recovery write, restart and timed checks complete'
+fi
