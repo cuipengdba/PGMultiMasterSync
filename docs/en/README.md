@@ -41,6 +41,8 @@ The three-VM trial recovered the business data and reached generation 2. A later
 
 ## Membership checks
 
+The [v0.7.0 preview](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.7.0) passed main and tag CI. The anonymous download matched both builds and passed the three-database example. Three isolated Linux guests retained a 52-character value while a proposed limit of 40 was in effect. Revising the limit and withdrawing other proposals released the pending transactions. Staging leaves the original columns intact. If all copies of a packet and its archive are gone, replication still stops. See the [verification record](../acceptance/v0.7.0.md) and [migration guide](MIGRATIONS.md).
+
 The [v0.6.0 release](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.6.0) passed both CI runs. We verified the upgrade from v0.5.0 and repeated the binding without changing identities. A retirement interrupted after updating C resumed with the same task ID. A and B continued exchanging changes, while C kept its own new writes. A separate unexplained detach remained isolated.
 
 The [three-VM record](../acceptance/membership.md) includes two failed startup attempts and recovery in the original directory. All six directions worked after cutover. Each business database ended with 11 rows and 12 matching receipts. Separate [draft and published download checks](../acceptance/v0.6.0.md) passed. A known v0.6.0 limitation affects unmanaged column changes. Local status and repeated registration can succeed while synchronization refuses the changed layout.
