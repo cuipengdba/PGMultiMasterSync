@@ -1,0 +1,83 @@
+name: Package provenance
+on:
+  workflow_dispatch:
+    inputs:
+      sha256:
+        description: Linux amd64 package SHA-256 from an independent build
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  attest:
+    if: >-
+      github.repository == 'cuipengdba/PGMultiMasterSync' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v1.'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Compare build with independent digest and source ref
+        shell: bash
+        env:
+          EXPECTED: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ $EXPECTED =~ ^[0-9a-f]{64}$ && $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          make package
+          cd dist
+          read -r digest package < SHA256SUMS
+          [[ $package =~ ^PGMultiMasterSync-([0-9]+\.[0-9]+\.[0-9]+(-dev)?)-linux-amd64\.tar\.gz$ ]]
+          version=${BASH_REMATCH[1]}
+          if [[ $GITHUB_REF == refs/heads/main ]]; then
+            [[ $version == 1.*-dev ]]
+          else
+            [[ $version =~ ^1\.[0-9]+\.[0-9]+$ && $GITHUB_REF == "refs/tags/v$version" ]]
+          fi
+          [[ $digest == "$EXPECTED" ]]
+          printf '%s  %s\n' "$EXPECTED" "$package" | cmp - SHA256SUMS
+          sha256sum -c SHA256SUMS
+          echo "package=$package" >> "$GITHUB_OUTPUT"
+        id: build
+      - name: Sign provenance for archive and checksum file
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: |
+            dist/${{ steps.build.outputs.package }}
+            dist/SHA256SUMS
+          create-storage-record: false
+      - name: Verify both subjects and reject altered bytes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          PACKAGE: ${{ steps.build.outputs.package }}
+        run: |
+          set -euo pipefail
+          cd dist
+          args=(--repo "$GITHUB_REPOSITORY" --bundle "$BUNDLE" --deny-self-hosted-runners
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/provenance.yml"
+            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA")
+          for file in "$PACKAGE" SHA256SUMS; do
+            gh attestation verify "$file" "${args[@]}"
+            cp "$file" "$RUNNER_TEMP/$file"
+            printf 'x' >> "$RUNNER_TEMP/$file"
+            if gh attestation verify "$RUNNER_TEMP/$file" "${args[@]}"; then
+              echo "Altered file passed verification" >&2
+              exit 1
+            fi
+            gh attestation verify "$file" "${args[@]}"
+          done
+          echo "Verified both files and rejected both altered copies"

@@ -19,7 +19,7 @@ integration:
 	  --tmpfs /pressure:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
 	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-linux-amd64,target=/opt/pgmms,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/tests,target=/tests,readonly" \
-	  --entrypoint bash $(PG_IMAGE) -ec 'bash /tests/integration.sh && bash /tests/mesh.sh && bash /tests/conflicts.sh && bash /tests/archive.sh && bash /tests/rebuild.sh && bash /tests/baseline.sh && bash /tests/repair.sh && bash /tests/migrations.sh && bash /tests/isolation.sh && bash /tests/shadow.sh && bash /tests/pressure.sh'
+	  --entrypoint bash $(PG_IMAGE) -ec 'bash /tests/integration.sh && bash /tests/mesh.sh && bash /tests/replay.sh && bash /tests/conflicts.sh && bash /tests/archive.sh && bash /tests/rebuild.sh && bash /tests/baseline.sh && bash /tests/repair.sh && bash /tests/migrations.sh && bash /tests/isolation.sh && bash /tests/shadow.sh && bash /tests/pressure.sh'
 	docker run --rm --platform linux/amd64 --network none --user postgres \
 	  --tmpfs /tmp:rw,exec,size=1000m,mode=1777 \
 	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-linux-amd64,target=/opt/pgmms,readonly" \

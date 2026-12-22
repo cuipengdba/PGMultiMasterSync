@@ -18,6 +18,8 @@ Only grant DML permissions to writers. Protect the event log as you protect busi
 
 The v0.7.0 preview reports `layout_ok` for each table and the entire database. A column rename, a type or length change, a new column, a nullability change, and dropping and recreating a column under the same name now fail both local status and repeated registration. Preserve the existing mapping and data while investigating. [The regression results](../acceptance/layout.md) cover detection only. Use [coordinator migrations](MIGRATIONS.md) for nullable additions, renames and supported widening while a writer is offline. Check `ddl_revision` and `migrations_ok` on every member. See [local layout changes](MIGRATIONS.md#local-layout-changes) for transaction holds and recovery.
 
+[Release checklist](RELEASE.md) · [Provenance and verification](VERIFY.md) · [v0.9.0 release checks](../acceptance/v0.9.0.md)
+
 ## Transport tests
 
 For an existing v0.8.0 group, see the [managed upgrade and rollback procedure](UPGRADE.md).

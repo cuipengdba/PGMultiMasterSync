@@ -1,5 +1,7 @@
 # 发布验收
 
+[v1.0 发布清单](RELEASE.md) · [签名与校验](VERIFY.md) · [T08 丢失回执与重放](acceptance/replay.md)
+
 每次候选构建都要记录提交、运行平台、命令退出码、包摘要和未验证场景。以 [CI](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml) 对应的提交、发布说明与实际下载校验结果为准。
 
 | 版本 | 自动测试 | 仍需单独验证 |
@@ -12,7 +14,7 @@
 | [v0.6.0](acceptance/v0.6.0.md) | [成员演练](acceptance/membership.md)覆盖 T05 退役中断、旧节点回归、未知原因移除与重复身份。三台虚拟机验证维护重入和六向切回，已验证升级和发布下载 | 非受管列变更可能导致本地状态误报。仍需跨机仲裁、凭据撤销、传输目录损坏及整套正式验收 |
 | [v0.7.0](acceptance/v0.7.0.md) | 三台虚拟机演练离线结构迁移、事务隔离和原值恢复。主分支和标签 CI、托管回归及匿名下载复验通过 | 不兼容变更仅支持预演。仍需验证 T03 共同基线、跨机托管迁移和连续 72 小时运行 |
 | [v0.8.0](acceptance/v0.8.0.md) | [共同基线](acceptance/baseline.md)、同伴与来源事件补包、[三台虚拟机基线恢复](acceptance/repair.md)、中断续跑、并发冲突、托管恢复和匿名下载复验 | 仅覆盖原回执及必要行版本完整的普通事务。断电、磁盘压力、混合故障、升级回退和 72 小时验收仍需完成 |
-| v0.9.0 预览 | [巡检与告警](MONITOR.md) · [容量估算](CAPACITY.md) · [T10 组合故障](acceptance/compound.md)与[常驻自动恢复](acceptance/daemon.md) · [T11 归档压力与崩溃恢复](acceptance/pressure.md) · [T12 拒绝原生双写](acceptance/native.md) · [跨机断网与自动补传](acceptance/network.md) · [16 进程重连](acceptance/reconnect.md) · [T11 整机断电与凭据轮换](acceptance/power.md) · [托管升级与回退](acceptance/upgrade.md) · [业务库物理还原与分叉拦截](acceptance/backup.md) · [托管断网与恢复期间写入](acceptance/managed-network.md) | 断电演练覆盖直连模式和单个接收端。托管回退首次验证失败，保存分轮证据后重测通过。备份还原覆盖单个直连业务实例。已验证单控制机跨机断网。仍需连续 72 小时运行 |
+| [v0.9.0](acceptance/v0.9.0.md) | [巡检与告警](MONITOR.md) · [容量估算](CAPACITY.md) · [T10 组合故障](acceptance/compound.md)与[常驻自动恢复](acceptance/daemon.md) · [T11 归档压力与崩溃恢复](acceptance/pressure.md) · [T12 拒绝原生双写](acceptance/native.md) · [跨机断网与自动补传](acceptance/network.md) · [16 进程重连](acceptance/reconnect.md) · [T11 整机断电与凭据轮换](acceptance/power.md) · [托管升级与回退](acceptance/upgrade.md) · [业务库物理还原与分叉拦截](acceptance/backup.md) · [托管断网与恢复期间写入](acceptance/managed-network.md) | 断电演练覆盖直连模式和单个接收端。托管回退首次验证失败，保存分轮证据后重测通过。备份还原覆盖单个直连业务实例。已验证单控制机跨机断网。仍需连续 72 小时运行 |
 
 ## 独立来宾与故障实验
 
