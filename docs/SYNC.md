@@ -102,9 +102,9 @@ v0.4.0 对每个主键记录行版本，还会按稳定列 ID 记录各来源最
 
 接收节点重新开机后，先确认 PostgreSQL 已在原数据目录完成恢复并开始接受连接。保持现有轮询进程运行，观察各方向补传和后续空闲轮次。检查节点身份、未决事务及业务数据摘要。详见[提交前整机断电与恢复](acceptance/power.md)。
 
-v0.9 开发版中，非交互 psql 报告连接失败时，`doctor`、`init` 和 `status` 退出码为 1，显示 `database connection failed`。如果刚轮换过密码，检查服务使用的口令文件是否更新，使用受保护的终端查看数据库连接日志。不要把密码写入命令行。
+v0.9.0 预览版中，非交互 psql 报告连接失败时，`doctor`、`init` 和 `status` 退出码为 1，显示 `database connection failed`。如果刚轮换过密码，检查服务使用的口令文件是否更新，使用受保护的终端查看数据库连接日志。不要把密码写入命令行。
 
-v0.9 开发版的常驻 `pgmms run` 按节点对分别等待重连。[psql 的非交互连接失败](https://www.postgresql.org/docs/18/app-psql.html#APP-PSQL-EXIT-STATUS)会报告 `state=retry` 和 `reason=connection`，认证失败也可能得到这个结果。请检查网络、服务配置和凭据。建议在各服务中设置合理的 `connect_timeout`，避免单次连接长时间占用整轮。
+v0.9.0 预览版的常驻 `pgmms run` 按节点对分别等待重连。[psql 的非交互连接失败](https://www.postgresql.org/docs/18/app-psql.html#APP-PSQL-EXIT-STATUS)会报告 `state=retry` 和 `reason=connection`，认证失败也可能得到这个结果。请检查网络、服务配置和凭据。建议在各服务中设置合理的 `connect_timeout`，避免单次连接长时间占用整轮。
 
 连续失败时，随机等待范围从 1 至 2 秒逐次翻倍，最多为 30 至 60 秒。等待期内该对跳过本轮连接，`retry_after_ms` 给出剩余等待毫秒数。到期后在轮询再次到达该对时重试。实际间隔还取决于其它节点耗时与 `--interval`。成功或出现其它类型的错误时重置等待。其它节点对照常轮询。单轮 `--once` 及调用它的托管脚本不跨轮保存等待状态。参见[三台虚拟机断网实测](acceptance/network.md)。
 

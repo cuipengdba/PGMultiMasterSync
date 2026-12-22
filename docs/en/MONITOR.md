@@ -2,7 +2,7 @@
 
 [中文](../MONITOR.md) · [Capacity and limits](CAPACITY.md)
 
-The v0.9 development package adds a separate `pgmms-monitor` binary. Put it next to `pgmms` on PATH. Use the same services and database registration role. Both direct and managed groups are supported. No controller token is needed. The monitor never seals, delivers, resolves, migrates or repairs data.
+The v0.9.0 preview package adds a separate `pgmms-monitor` binary. Put it next to `pgmms` on PATH. Use the same services and database registration role. Both direct and managed groups are supported. No controller token is needed. The monitor never seals, delivers, resolves, migrates or repairs data.
 
 ```bash
 export PGSERVICEFILE=/etc/pgmms/pg_service.conf

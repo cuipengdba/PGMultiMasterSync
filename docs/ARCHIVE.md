@@ -8,7 +8,7 @@ v0.5.0 提供可选的本地归档。启用后，控制器向其他节点发送�
 
 [压力与崩溃演练](acceptance/pressure.md)
 
-v0.9 开发版可在控制机直接检查归档盘。使用同步进程的账号和同一个 `PGMMS_ARCHIVE`，执行 `pgmms archive --space`。命令不连接数据库，不创建文件。也可用 `--dir` 指定目录。
+v0.9.0 预览版可在控制机直接检查归档盘。使用同步进程的账号和同一个 `PGMMS_ARCHIVE`，执行 `pgmms archive --space`。命令不连接数据库，不创建文件。也可用 `--dir` 指定目录。
 
 ```json
 {"level":"warning","used_percent":75,"available_bytes":4190208,"total_bytes":16777216}

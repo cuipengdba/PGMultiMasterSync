@@ -2,6 +2,13 @@
 
 [中文](CHANGELOG.md)
 
+## v0.9.0 · Deployment and recovery preview
+
+- Add a [read-only monitor](docs/en/MONITOR.md) for directional backlog, conflicts and archive capacity, with JSON, Prometheus rules and a systemd timer.
+- Retry direct connections per pair. Verify managed relay identity at startup and wait briefly for slots to recover. Publish [outage and reconnect measurements](docs/en/CAPACITY.md).
+- Add `pgmms archive --space` and pause new archive writes at 95% usage. Block synchronization on conflicting histories after restoring an old backup. Hide connection details on connection failures.
+- Document [managed upgrades and rollback](docs/en/UPGRADE.md), [physical recovery](docs/en/BACKUP.md) and the [combined fault rehearsal](docs/acceptance/compound.md). Unsigned preview for isolated tests. The 72-hour run is still in progress.
+
 ## v0.8.0 · Baseline and history recovery preview
 
 - Recover missing packet bodies from peers or complete origin events, preserving local conflict and waiting states.

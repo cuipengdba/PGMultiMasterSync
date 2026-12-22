@@ -2,7 +2,7 @@
 
 [中文](../BACKUP.md) · [Three-VM rehearsal](../acceptance/backup.md) · [Missing packets](RECOVERY.md)
 
-This procedure covers the v0.9 development build, PostgreSQL 18.7 and direct synchronization. Releases through v0.8.0 lack these cross-node history checks. See [managed recovery](../../deploy/pgactive/README.md) for transport instances.
+This procedure covers the v0.9.0 preview build, PostgreSQL 18.7 and direct synchronization. Releases through v0.8.0 lack these cross-node history checks. See [managed recovery](../../deploy/pgactive/README.md) for transport instances.
 
 **Keep the original database for ordinary restarts.** If it is intact, let the worker resume. Restore a backup only when necessary. A stale backup can lose commits that never left that member.
 

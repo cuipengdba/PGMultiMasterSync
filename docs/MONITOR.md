@@ -2,7 +2,7 @@
 
 [English](en/MONITOR.md) · [部署](DEPLOY.md) · [容量与恢复边界](CAPACITY.md)
 
-`pgmms-monitor` 随 v0.9 开发包提供。将它与 `pgmms` 放在同一目录并加入 PATH，使用相同的服务配置和业务库登记角色。支持直连和托管组。巡检不需要控制器凭据，也不会触发封包、同步、DDL、裁决或缺包修复。
+`pgmms-monitor` 随 v0.9.0 预览包提供。将它与 `pgmms` 放在同一目录并加入 PATH，使用相同的服务配置和业务库登记角色。支持直连和托管组。巡检不需要控制器凭据，也不会触发封包、同步、DDL、裁决或缺包修复。
 
 ```bash
 export PGSERVICEFILE=/etc/pgmms/pg_service.conf

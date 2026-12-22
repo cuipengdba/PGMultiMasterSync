@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-[![Version](https://img.shields.io/badge/version-v0.8.0-blue)](CHANGELOG.en.md)
+[![Version](https://img.shields.io/badge/version-v0.9.0-blue)](CHANGELOG.en.md)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.7+-336791)](docs/en/README.md)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8)](go.mod)
 [![CI](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml/badge.svg)](https://github.com/cuipengdba/PGMultiMasterSync/actions/workflows/ci.yml)
@@ -11,9 +11,11 @@
 
 [Downloads](https://github.com/cuipengdba/PGMultiMasterSync/releases) · [Documentation](docs/en/README.md) · [Roadmap](ROADMAP.en.md)
 
-## [v0.8.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.8.0) · Baseline and history recovery preview
+## [v0.9.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.9.0) · Deployment and recovery preview
 
-**[Upgrade every member](docs/en/RECOVERY.md) before starting.** Capture a common baseline with `pgmms baseline --peers @a,@b,@c` in your private archive directory while the group is healthy. Set `PGMMS_BASELINE` to its digest to enable automatic recovery when packets, archive copies and source events are missing. The required row versions and original receipts must survive. [Configuration and limits](docs/en/RECOVERY.md) · [Three-guest test](docs/acceptance/repair.md)
+Run `pgmms-monitor --peers @a,@b,@c` on the controller with your existing connection settings to check delivery backlog by direction and outstanding conflicts. Set `PGMMS_ARCHIVE` to include archive space. [Monitoring and alerts](docs/en/MONITOR.md) · [Three-VM outage test](docs/acceptance/managed-network.md) · [Capacity planning](docs/en/CAPACITY.md)
+
+**For a v0.8.0 managed group, follow the [upgrade and rollback guide](docs/en/UPGRADE.md).** From v0.7.0, first [upgrade every member](docs/en/RECOVERY.md). Capture a common baseline with `pgmms baseline --peers @a,@b,@c` in your private archive directory while the group is healthy. Set `PGMMS_BASELINE` to its digest to enable automatic recovery when packets, archive copies and source events are missing. The required row versions and original receipts must survive. [Configuration and limits](docs/en/RECOVERY.md) · [Three-guest test](docs/acceptance/repair.md)
 
 The founder can add nullable columns, rename columns and widen supported types with `pgmms migrate`. Returning peers catch up by column ID. Narrowing, retirement and NOT NULL can be [staged and withdrawn](docs/en/MIGRATIONS.md#stage-incompatible-changes). Original columns stay in place.
 

@@ -6,7 +6,7 @@ Version 0.5.0 can save each sealed packet before delivery. If a database later l
 
 ## Archive disk monitoring and protection
 
-In the v0.9 development build, run `pgmms archive --space` as the controller account with its usual `PGMMS_ARCHIVE` or pass `--dir`. It checks the archive filesystem without connecting to PostgreSQL or creating files. Poll the JSON fields `level`, `used_percent`, `available_bytes` and `total_bytes`.
+In the v0.9.0 preview build, run `pgmms archive --space` as the controller account with its usual `PGMMS_ARCHIVE` or pass `--dir`. It checks the archive filesystem without connecting to PostgreSQL or creating files. Poll the JSON fields `level`, `used_percent`, `available_bytes` and `total_bytes`.
 
 The levels are `ok` below 70%, `warning` from 70%, `high` from 85%, and `protected` from 95%. Protected status exits 1. Lower levels exit 0. A failed query exits nonzero without a valid report. Percentages reflect blocks available to an unprivileged user and round down. Allocate more space before the protected level. Monitor database and WAL volumes separately.
 

@@ -13,7 +13,7 @@ sudo journalctl -u pgmms -n 20
 
 ### 启用可选归档
 
-v0.9 开发版的直传服务样例保留 `ProtectSystem=strict`，为 `/var/lib/pgmms/archive` 指定可写例外。参见 [systemd 目录权限](https://man7.org/linux/man-pages/man5/systemd.exec.5.html)。新建组可以在确认归档磁盘已经挂载后，创建一个属于服务账号的私有目录。
+v0.9.0 预览版的直传服务样例保留 `ProtectSystem=strict`，为 `/var/lib/pgmms/archive` 指定可写例外。参见 [systemd 目录权限](https://man7.org/linux/man-pages/man5/systemd.exec.5.html)。新建组可以在确认归档磁盘已经挂载后，创建一个属于服务账号的私有目录。
 
 ```bash
 sudo install -d -m 0700 -o pgmms -g pgmms /var/lib/pgmms/archive

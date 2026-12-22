@@ -2,7 +2,7 @@
 
 [中文操作步骤](../UPGRADE.md) · [Test report](../acceptance/upgrade.md) · [Managed controller](README.md#transport-tests)
 
-This procedure covers a disposable three-writer group on PostgreSQL 18.7 with pgactive 2.1.10. The database schema, extension and controller state format stay unchanged across the tested v0.8.0 and v0.9 development builds.
+Use this procedure for the v0.8.0 to v0.9.0 preview upgrade. The rehearsal used a disposable three-writer group on PostgreSQL 18.7 with pgactive 2.1.10. The database schema, extension and controller state format stay unchanged across the tested v0.8.0 and v0.9 development builds.
 
 1. Preserve both complete program directories, tested backups, the original archive, service settings and controller state. Record node and group IDs, pinned transport IDs, generation and any pending transactions. Keep credentials private.
 2. Stop scheduling and confirm that only one process can run. Keep the same account, services, archive and state directory. The test switches between separate invocations of `managed.sh once` while the three transport instances remain up.

@@ -1,0 +1,104 @@
+# Run from the repository root with promtool test rules tests/alerts.yml.
+rule_files:
+  - ../deploy/monitor/alerts.yml
+evaluation_interval: 1m
+
+tests:
+  - name: Peer loss, delayed deliveries, history divergence and protected archive
+    interval: 1m
+    input_series:
+      - series: 'up{job="pgmms",instance="a"}'
+        values: '1x7'
+      - series: 'pgmms_sample_timestamp_seconds{job="pgmms",instance="a"}'
+        values: '0+60x7'
+      - series: 'pgmms_peer_readable{peer="3"}'
+        values: '0x5 1x1'
+      - series: 'pgmms_missing_deliveries{source="1",target="3"}'
+        values: '3x5 0x1'
+      - series: 'pgmms_unsealed_transactions{peer="2"}'
+        values: '1x5 0x1'
+      - series: pgmms_ok
+        values: '0x5 1x1'
+      - series: 'pgmms_archive_state{state="protected"}'
+        values: '1 stale'
+      - series: 'pgmms_direction_state{source="2",target="3",state="history-diverged"}'
+        values: '1 stale'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: PGMMSArchiveUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, state: protected}
+            exp_annotations: {summary: "Review the archive mount, permissions and free space"}
+      - eval_time: 0m
+        alertname: PGMMSHistoryMismatch
+        exp_alerts:
+          - exp_labels: {severity: critical, source: "2", target: "3", state: history-diverged}
+            exp_annotations: {summary: "Verify member identity and transaction history before resuming writes"}
+      - {eval_time: 1m, alertname: PGMMSArchiveUnavailable, exp_alerts: []}
+      - {eval_time: 1m, alertname: PGMMSHistoryMismatch, exp_alerts: []}
+      - {eval_time: 1m, alertname: PGMMSPeerUnavailable, exp_alerts: []}
+      - eval_time: 2m
+        alertname: PGMMSPeerUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, peer: "3"}
+            exp_annotations: {summary: "Cannot read member 3"}
+      - {eval_time: 4m, alertname: PGMMSSustainedBacklog, exp_alerts: []}
+      - {eval_time: 4m, alertname: PGMMSCheckFailed, exp_alerts: []}
+      - eval_time: 5m
+        alertname: PGMMSSustainedBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning, source: "1", target: "3"}
+            exp_annotations: {summary: "Persistent undelivered transactions"}
+          - exp_labels: {severity: warning, peer: "2"}
+            exp_annotations: {summary: "Persistent undelivered transactions"}
+      - eval_time: 5m
+        alertname: PGMMSCheckFailed
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Review member alerts, direction states and archive capacity"}
+      - {eval_time: 6m, alertname: PGMMSPeerUnavailable, exp_alerts: []}
+      - {eval_time: 6m, alertname: PGMMSSustainedBacklog, exp_alerts: []}
+      - {eval_time: 6m, alertname: PGMMSCheckFailed, exp_alerts: []}
+      - {eval_time: 7m, alertname: PGMMSSampleUnavailable, exp_alerts: []}
+
+  - name: Missing sample, failed scrape and frozen sample recover independently
+    interval: 1m
+    input_series:
+      - series: 'up{job="pgmms",instance="a"}'
+        values: '1x7'
+      - series: 'up{job="pgmms",instance="b"}'
+        values: '0x2 1x4'
+      - series: 'up{job="pgmms",instance="c"}'
+        values: '1x7'
+      - series: 'pgmms_sample_timestamp_seconds{job="pgmms",instance="a"}'
+        values: '_ _ _ 180+60x4'
+      - series: 'pgmms_sample_timestamp_seconds{job="pgmms",instance="b"}'
+        values: '0+60x7'
+      - series: 'pgmms_sample_timestamp_seconds{job="pgmms",instance="c"}'
+        values: '0x6 420'
+    alert_rule_test:
+      - {eval_time: 1m, alertname: PGMMSSampleUnavailable, exp_alerts: []}
+      - eval_time: 2m
+        alertname: PGMMSSampleUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, job: pgmms, instance: a}
+            exp_annotations: {summary: "PGMultiMasterSync monitoring is missing or stale"}
+          - exp_labels: {severity: critical, job: pgmms, instance: b}
+            exp_annotations: {summary: "PGMultiMasterSync monitoring is missing or stale"}
+      - {eval_time: 5m, alertname: PGMMSSampleUnavailable, exp_alerts: []}
+      - eval_time: 6m
+        alertname: PGMMSSampleUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, job: pgmms, instance: c}
+            exp_annotations: {summary: "PGMultiMasterSync monitoring is missing or stale"}
+      - {eval_time: 7m, alertname: PGMMSSampleUnavailable, exp_alerts: []}
+
+  - name: Entire scrape job absent
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PGMMSSampleUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, job: pgmms}
+            exp_annotations: {summary: "PGMultiMasterSync monitoring is missing or stale"}

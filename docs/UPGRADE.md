@@ -2,7 +2,7 @@
 
 [English](en/UPGRADE.md) · [验收记录](acceptance/upgrade.md) · [托管控制器](../deploy/pgactive/README.md)
 
-本页仅覆盖 v0.8.0 到 v0.9 开发版的隔离实验。两个版本使用相同的 PostgreSQL 18.7、pgactive 2.1.10 和现有组结构。没有更换扩展、升级数据库主版本或执行结构迁移。
+本页介绍 v0.8.0 到 v0.9.0 预览版的切换。三机演练使用 v0.9 开发版。两个版本使用相同的 PostgreSQL 18.7、pgactive 2.1.10 和现有组结构。没有更换扩展、升级数据库主版本或执行结构迁移。
 
 ## 切换前
 

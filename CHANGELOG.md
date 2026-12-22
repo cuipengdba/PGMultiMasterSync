@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.en.md) · [发布包](https://github.com/cuipengdba/PGMultiMasterSync/releases)
 
+## v0.9.0 · 部署与故障恢复预览
+
+- 增加 [只读巡检](docs/MONITOR.md)、分方向积压、冲突与归档容量告警，提供 JSON、Prometheus、systemd 定时采集样例。
+- 直传按连接对重试。托管控制器在传输实例启动时核对身份，短暂等待复制槽恢复。补充[断网恢复与重连数据](docs/CAPACITY.md)。
+- 增加 `pgmms archive --space`，归档盘使用率达到 95% 时暂停新归档。旧备份复用批号且内容不同时拦截同步。连接错误隐藏连接信息。
+- 增加[托管组升级和回退](docs/UPGRADE.md)、[业务库物理恢复](docs/BACKUP.md)与[组合故障演练](docs/acceptance/compound.md)。仅限隔离实验。预览包未签名，72 小时验收仍在进行。
+
 ## v0.8.0 · 共同基线与历史恢复预览
 
 - 增加同伴补包和按来源事件重建，恢复时保留目标的等待与冲突状态。
