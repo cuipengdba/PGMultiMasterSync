@@ -34,7 +34,19 @@ if [[ ${1:-} == --isolated ]]; then
     exit 0
 fi
 
-[[ $# == 1 && $1 == --lab && $PGMMS == /* && -x $PGMMS ]]
+[[ $# == 1 && ( $1 == --lab || $1 == --managed ) && $PGMMS == /* && -x $PGMMS ]]
+managed=false
+process='(pgmms)'
+if [[ $1 == --managed ]];then
+    managed=true
+    process='(bash)'
+    tests=$(cd "$(dirname "$0")" && pwd -P)
+    manager=$tests/../deploy/pgactive/managed.sh
+    base=$PWD/relays
+    [[ -r $manager && ! -e $base && ! -L $base && -r $tests/network-report.py ]]
+    command -v python3 >/dev/null
+    export PGMMS_PEERS=@a,@b,@c
+fi
 [[ $PGSERVICEFILE == /* && -r $PGSERVICEFILE && $PGPASSFILE == /* && -r $PGPASSFILE ]]
 [[ -z ${PGMMS_BASELINE:-} && ! -e ready && ! -e cut && ! -e offline && ! -e rounds.jsonl ]]
 export PGMMS_ARCHIVE="$PWD/vault"
@@ -54,10 +66,18 @@ sql a 'CREATE TABLE items (id integer PRIMARY KEY,qty integer,note text)'
 "$PGMMS" invite --db @a | "$PGMMS" join --db @b --node B --from @a >/dev/null
 "$PGMMS" invite --db @a | "$PGMMS" join --db @c --node C --from @a >/dev/null
 sql a "INSERT INTO items VALUES(1,0,'old'),(2,0,'remove')"
-"$PGMMS" run --peers @a,@b,@c --once >seed.json
+if $managed;then
+    bash "$manager" once "$base" >seed.json
+    [[ $(cat "$base/state") == 'pgmms-v1 active 1' ]]
+    sha256sum "$base"/{identity,control,state} "$base"/g1/t{a,b,c}.pgid vault/*.pgmms >initial.sha
+else
+    "$PGMMS" run --peers @a,@b,@c --once >seed.json
+fi
 identity(){
     for n in a b c; do
-        sql "$n" 'SELECT system_identifier,node_id,group_id FROM pg_control_system(),pgmms.node,pgmms.mesh'
+        sql "$n" 'SELECT system_identifier,node_id,group_id,pgmms.transfer_digest(),generation,
+            owner_id IS NOT NULL,pg_postmaster_start_time()
+            FROM pg_control_system(),pgmms.node,pgmms.mesh,pgmms.controller'
     done
 }
 identity >before
@@ -67,7 +87,7 @@ for n in a b c; do [[ $(sql "$n" 'SELECT count(*) FROM items') == 2 ]]; done
 alive(){
     local pid comm state parent rest
     read -r pid comm state parent rest <"/proc/$worker/stat" || return 1
-    [[ $pid == "$worker" && $comm == '(pgmms)' && $parent == "$$" && $state != Z ]]
+    [[ $pid == "$worker" && $comm == "$process" && $parent == "$$" && $state != Z ]]
 }
 stop(){
     if alive; then kill -TERM "$worker"; fi
@@ -95,7 +115,11 @@ burst(){
     echo "PASS: 8 concurrent status clients returned exit=$expected"
 }
 
-"$PGMMS" run --peers @a,@b,@c --interval 1s >rounds.jsonl 2>worker.log &
+if $managed;then
+    bash "$manager" run "$base" >rounds.jsonl 2>worker.log &
+else
+    "$PGMMS" run --peers @a,@b,@c --interval 1s >rounds.jsonl 2>worker.log &
+fi
 worker=$!
 trap stop EXIT
 deadline=$((SECONDS+300))
@@ -116,15 +140,32 @@ for n in a b; do
     until [[ $(sql "$n" "SELECT count(*)=402 AND count(*) FILTER(WHERE id=1 AND qty=0 AND note='edited')=1
         AND max(id)=20200 FROM items") == t ]]; do guard; done
 done
-until awk '/"left":"@a","right":"@b","state":"ok"/ && gsub(/"reason":"connection"/,"&")==2 {
-    if ($0 ~ /"retry_after_ms":/) deferred=1
-    else failed=1
-} END {exit !(failed && deferred)}' rounds.jsonl; do guard; done
-echo "PASS: A and B each have 402 rows during isolation, failed and deferred links observed after $((SECONDS-started))s"
+if $managed;then
+    # A missing business member permits direct sync of the healthy pair only.
+    until grep -qx 'relay: incomplete business group, no cutover' worker.log &&
+          grep -qx 'relay round failed exit=1, retrying' worker.log &&
+          grep -q '"path":"direct"' rounds.jsonl; do guard; done
+    sha256sum -c --status initial.sha
+else
+    until awk '/"left":"@a","right":"@b","state":"ok"/ && gsub(/"reason":"connection"/,"&")==2 {
+        if ($0 ~ /"retry_after_ms":/) deferred=1
+        else failed=1
+    } END {exit !(failed && deferred)}' rounds.jsonl; do guard; done
+fi
+echo "PASS: A and B each have 402 rows during isolation after $((SECONDS-started))s"
 touch offline
 until pg_isready -q -d service=c -t 2; do guard; done
 restored=$SECONDS
 echo "C reachable again after $((restored-started))s from cut marker"
+extra=0
+if $managed;then
+    # The statement snapshot proves a B transaction was still missing on C
+    # when C accepted a new write over the restored TCP connection.
+    [[ $(sql c "INSERT INTO items SELECT 44,44,'recovering'
+        WHERE NOT EXISTS(SELECT FROM items WHERE id=20001) RETURNING id") == 44 ]]
+    extra=1
+    echo 'PASS: C accepted another write with outstanding B data after reconnect'
+fi
 mark=$(wc -l <rounds.jsonl)
 for wave in 1 2 3; do burst 0; done
 
@@ -136,10 +177,14 @@ verify(){
             (SELECT pgmms.digest(jsonb_agg(to_jsonb(p) ORDER BY origin,batch)) FROM pgmms.packets p)
             FROM items i HAVING count(*)=$expected AND count(*) FILTER(WHERE id=1 AND qty=7 AND note='edited')=1
             AND count(*) FILTER(WHERE id=2)=0
+            AND count(*) FILTER(WHERE id=44 AND qty=44 AND note='recovering')=$extra
             AND count(*) FILTER(WHERE id/10000 IN (1,2,3) AND id%10000 BETWEEN 1 AND 200
                 AND qty=id AND note=md5(id::text))=600
             AND (SELECT count(*) FROM pgmms.versions WHERE deleted)=1
-            AND (SELECT count(*)=$packets AND bool_and(state='applied') FROM pgmms.packets)
+            AND (SELECT count(*)=$packets AND bool_and(state='applied' AND digest=pgmms.digest(body)) FROM pgmms.packets)
+            AND (SELECT count(*) FROM pgmms.receipts)=$packets
+            AND (SELECT count(*) FROM (SELECT origin FROM pgmms.packets GROUP BY origin
+                HAVING min(batch)=1 AND count(*)=max(batch)) AS contiguous)=3
             AND pgmms.ledger_ok() AND pgmms.receipts_match()")
         [[ -n $proof && ( -z $reference || $reference == "$proof" ) ]]
         reference=$proof
@@ -151,7 +196,8 @@ verify(){
 }
 deadline=$((SECONDS+300))
 until idle "$mark"; do guard; done
-verify 601 33
+verify $((601+extra)) $((33+extra))
+wc -l <rounds.jsonl >caught-up
 echo "PASS: verified catch-up and idle after $((SECONDS-restored))s from first successful probe"
 for n in a b c; do sql "$n" "INSERT INTO items VALUES(ascii('$n'),1,'after')"; done
 mark=$(wc -l <rounds.jsonl)
@@ -159,8 +205,15 @@ for n in a b c; do
     until [[ $(sql "$n" "SELECT count(*) FROM items WHERE id BETWEEN 97 AND 99 AND note='after'") == 3 ]]; do guard; done
 done
 until idle "$mark"; do guard; done
-verify 604 36
+verify $((604+extra)) $((36+extra))
 alive
 trap - EXIT
 stop
+if $managed;then
+    [[ ! -e $base/g2 && ! -e $base/g1/maintenance ]]
+    for n in ta tb tc; do [[ ! -e $base/g1/$n/postmaster.pid ]]; done
+    sha256sum -c --status initial.sha
+    [[ $(find vault -name '*.pgmms' -type f | wc -l) == 37 ]]
+    python3 "$tests/network-report.py"
+fi
 echo 'PASS: one uninterrupted worker and three writable nodes after reconnect'

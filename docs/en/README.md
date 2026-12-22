@@ -22,6 +22,8 @@ The v0.7.0 preview reports `layout_ok` for each table and the entire database. A
 
 For an existing v0.8.0 group, see the [managed upgrade and rollback procedure](UPGRADE.md).
 
+In the [managed network rehearsal](../acceptance/managed-network.md), A and B exchanged 21 transactions directly while C was isolated. C kept writing locally and accepted a TCP write before catching up. All 45 catch-up deliveries and the next six used pgactive. All three databases ended with the same 605 rows, 37 applied packets and one tombstone. This was a single-controller test on three VMs sharing one host.
+
 For direct groups, see [physical backup, restore and divergent histories](BACKUP.md) and the [three-VM rehearsal](../acceptance/backup.md).
 
 For v0.7.0, follow the [migration guide](MIGRATIONS.md) on each existing database. For v0.6.0, follow the [managed membership and upgrade steps](MEMBERSHIP.md) first. Existing groups require `init` on each database. A managed v0.5.0 group must also bind its original controller. If the controller loses the response to an automatic relay detach, it checks the task and its database receipt before continuing. Unexplained removals block recovery. A retired member cannot publish again.

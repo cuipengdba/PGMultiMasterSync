@@ -4,6 +4,7 @@
 
 | 我想做什么 | 文档 |
 |---|---|
+| 核对断网期间写入和重连后的投递路径 | [托管三机实测](acceptance/managed-network.md) · [直连三机实测](acceptance/network.md) |
 | 从物理备份恢复直连业务节点 | [还原步骤与分叉处理](BACKUP.md) · [三台虚拟机实测](acceptance/backup.md) |
 | 升级已有的 v0.8.0 托管组 | [升级和回退步骤](UPGRADE.md) · [三台虚拟机实测](acceptance/upgrade.md) |
 | 检查常驻控制器与重复写入风险 | [自动续跑](acceptance/daemon.md) · [业务库原生回放预检](acceptance/native.md) |
