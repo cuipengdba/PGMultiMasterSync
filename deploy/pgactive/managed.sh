@@ -259,6 +259,8 @@ health(){
     local n state lost=false waiting=false
     for n in "${nodes[@]}"; do
         state=$(query "$n" "SELECT CASE
+            WHEN EXISTS (SELECT FROM pgactive.pgactive_nodes
+                WHERE node_name IN ('ta','tb','tc') AND node_status='k') THEN 'detached'
             WHEN (SELECT count(*)=3 AND bool_and(node_status='r' AND node_name IN ('ta','tb','tc')) FROM pgactive.pgactive_nodes) IS NOT TRUE
                 OR pgactive.pgactive_get_local_node_name() IS DISTINCT FROM '$n'
                 OR (SELECT extversion FROM pg_extension WHERE extname='pgactive') IS DISTINCT FROM '2.1.10'
@@ -268,6 +270,7 @@ health(){
             ELSE 'waiting' END
             FROM pg_replication_slots WHERE database=current_database() AND plugin='pgactive'") || return 1
         case "$state" in
+            detached) echo detached; return ;;
             lost) lost=true ;;
             ready) ;;
             waiting) waiting=true ;;
@@ -376,7 +379,13 @@ once(){
                     [[ $state == waiting ]] || break
                 done
             fi
-            [[ $state != unverified ]] || fail 'unverified relay membership or slot state'
+            # The maintenance path above verifies its own task and receipt.
+            # Without that proof, even the surviving pair must stay paused.
+            case "$state" in
+                ready|waiting|lost) ;;
+                detached) fail 'detached member without maintenance record, synchronization paused' ;;
+                *) fail 'unverified relay membership or slot state' ;;
+            esac
             if $incomplete; then
                 if [[ $live == *,* ]]; then "$bin" run --once --peers "$live"; fi
                 fail 'incomplete business group, no cutover'

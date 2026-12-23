@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- The [managed controller](docs/en/MEMBERSHIP.md) now reports an unrecorded relay detach separately from ordinary disconnection or an unverified slot state.
+
 - [`pgmms join --verify`](docs/en/SYNC.md#verify-a-join) compares membership and redemption records after a lost join reply without requiring another invitation.
 
 - [Join](docs/en/SYNC.md) holds the destination's installation lock from the empty database check through commit. Concurrent attempts with separate invitations can no longer allocate two members for that destination.

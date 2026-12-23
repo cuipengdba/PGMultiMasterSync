@@ -2,6 +2,15 @@
 
 [部署步骤](../MEMBERSHIP.md) · [English](../en/MEMBERSHIP.md) · [验收矩阵](../ACCEPTANCE.md)
 
+## T05 区分无记录移出和人工退役
+
+2026-12-23 UTC，在断网的 Linux amd64 容器中运行[成员测试](../../tests/membership.sh)。每项使用三个 PostgreSQL 18.7 业务实例、三个 pgactive 2.1.10 传输实例。使用 [a3381b4](https://github.com/cuipengdba/PGMultiMasterSync/commit/a3381b4f1fb0cc4afa39abdcd94197262958ccbe) 的主程序和本次修改的托管脚本。
+
+- 无记录移出。直接在 TA 移出 TC，确认状态为 `k`。A、B、C 各写入一个独立的键。依次验证首次重试、控制器检查业务库 C 时连接失败、停止并重新启动三个传输实例。三次均要求退出码 1 和明确的移出诊断。每端保留本地新增的一行和一笔未封包写入，没有收到另外两端的写入。逐库核对行、来源事件、版本、包及回执摘要，三个归档文件、第一代实例标识和控制器记录不变。旧脚本同样暂停，但只报告通用的成员或槽状态异常。
+- 人工退役。登记 C 退役后中断，再以原任务完成。重新启动旧 TC，确认 `pg_hba.conf` 拒绝原套接字连接。旧代次和 C 的投递在同步前的身份核对时被拒绝。恢复 C 退役前的历史包后，A、B 的行值、7 个版本、6 个包和 6 条回执摘要相同，下一轮两个方向均无新事务。C 在退役后写入的键 52 仍只在本地，未封包。退役任务记录和三个旧传输实例的退役标记不变。
+
+运行 `make membership-test PGACTIVE_BUNDLE=/private/pgactive-lab-linux-amd64.tar.gz` 可在一次性环境中复现。以上结果只覆盖容器。业务库 C 的连接故障通过将控制器的检查请求定向至空套接字目录模拟。跨机验收仍需单独记录。
+
 ## T05 克隆库隔离与原节点恢复同步
 
 2026-12-23 UTC，在禁用外网的 Linux amd64 容器内运行[克隆演练](../../tests/membership-clone.sh)。使用 [71d49c9](https://github.com/cuipengdba/PGMultiMasterSync/commit/71d49c92be0f5137e945c55195985aef2b51fc34) 开发包、三个独立的 PostgreSQL 18.7 业务实例和三个 pgactive 2.1.10 传输实例。另用预建空库和两套服务配置走通 `--lab`，退出码为 0。这两种运行方式都在单机上完成，三台虚拟机仍需复验。

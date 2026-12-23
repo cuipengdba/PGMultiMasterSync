@@ -88,6 +88,27 @@ relay(){ psql -XqAtw -v ON_ERROR_STOP=1 -h "$base/g$1" -p "$2" -d postgres -c "$
 start(){ pg_ctl -D "$1" -l "$1.log" -w -t 240 start >/dev/null; }
 stop(){ pg_ctl -D "$1" -m fast -w -t 240 stop >/dev/null; }
 reject(){ if "$@" >/dev/null 2>&1; then echo 'expected failure'; exit 1; fi; }
+
+# Exercise only an identified, retired relay in this test's private root.
+# A stopped postmaster or a missing socket must not count as a rejection.
+check_retired_socket(){
+    local d=$base/g1/$1 port=$2 rc=0 live='' expected=''
+    [[ $base == "$root/state" && $PWD == "$root" && -O $d && $(realpath "$d") == "$d" ]]
+    [[ ! -e $d/postmaster.pid && $(cat "$d.retired") == retired ]]
+    [[ $(pg_controldata "$d" | awk '/^Database system identifier:/{print $NF}') == "$(cat "$d.pgid")" ]]
+    if [[ $(cat "$base/state") == 'pgmms-v1 active 2' ]]; then
+        expected=$(cat "$base/g2/$1.pgid")
+        [[ $expected =~ ^[0-9]+$ && $expected != "$(cat "$d.pgid")" ]]
+    fi
+    start "$d"
+    relay 1 "$port" 'SELECT 1' >retired-socket.out 2>retired-socket.err || rc=$?
+    if [[ -n $expected ]]; then
+        live=$(relay 2 "$port" 'SELECT system_identifier FROM pg_control_system()') || live=failed
+    fi
+    stop "$d"
+    [[ $rc == 2 && ! -s retired-socket.out && $live == "$expected" ]]
+    grep -Fq 'pg_hba.conf rejects connection' retired-socket.err
+}
 cleanup(){
     rc=$?
     trap - EXIT
@@ -462,9 +483,7 @@ assert_same '1=ax,2=b,3=cx,10=A,11=B,12=C'
 for n in ta tb tc; do
     [[ ! -e $base/g1/$n/postmaster.pid && -f $base/g1/$n.retired ]]
 done
-start "$base/g1/ta"
-reject relay 1 17401 'SELECT 1'
-stop "$base/g1/ta"
+check_retired_socket ta 17401
 echo 'PASS: WAL loss, direct catch-up, old socket rejected and partial replacement preserved'
 
 # Simulate interruption after publication, before saving the final pin.
@@ -510,6 +529,9 @@ echo "$report"
 [[ $(cat "$base/g2/ta.pgid") == "$old_candidate" ]]
 if $damage; then
     check_replacement
+    check_retired_socket ta 17401
+    sha256sum -c --status task.sha
+    echo 'PASS T04: retired generation 1 refused its socket while the pinned generation 2 relay answered on the same port'
 else
     [[ $(cat "$base/g2/tb.pgid") == "$pending_id" && ! -e $base/g2/tb.install ]]
     echo 'PASS: partial initdb isolated, incorrect pin rejected and published candidate resumed without replacement'

@@ -13,6 +13,12 @@ Three business databases keep the original changes. A single Linux controller ru
 | A detach has no matching proof | Preserve local writes and stop automatic rebuilding. Investigate the original instance and operator records |
 | A member was explicitly retired | Exclude that member permanently. The two survivors continue exchanging changes directly |
 
+### Distinguish disconnection from an unrecorded detach
+
+When a known relay has status `k` and the active generation has no maintenance record, the development controller logs `detached member without maintenance record, synchronization paused`. A and B pause direct exchange even if business database C also becomes unreachable. Local writes continue. Watch pending changes and available disk space.
+
+Preserve the original controller directory, logs and backups. Check operator records and instance identities. A restart cannot establish why a member was removed. Avoid editing `pgactive_nodes`, deleting state or issuing another invitation. Controller-initiated recovery from WAL loss still uses the original maintenance record and receipt.
+
 ## Initial setup
 
 [Enroll three writers](SYNC.md), with the founder first. Use stable libpq services and a deployment role that can execute `pg_catalog.pg_control_system()`. Configure `PGSERVICEFILE` and `PGPASSFILE`, then run the following command from the extracted package.
