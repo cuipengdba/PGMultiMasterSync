@@ -136,9 +136,15 @@ printf 'PASS: unsupported columns, unhealthy registrations and disabled triggers
 original=$(sql -c "SELECT pgmms.digest(physical||wire) FROM pgmms.tables WHERE table_name='items'")
 drift(){
     reject 'unexpected column change passed status' "$bin" status --db shop
-    grep -q '"layout_ok": false' "$work/rejected.log"
-    grep -A2 '"name": "public.items"' "$work/rejected.log" | grep -q '"healthy": false'
-    grep -A2 '"name": "public.positions"' "$work/rejected.log" | grep -q '"healthy": true'
+    # Match each table by name, regardless of JSON key order or new fields.
+    local valid
+    valid=$(sql -v report="$(<"$work/rejected.log")" <<'SQL'
+SELECT :'report'::jsonb @> '{"ok":false,"layout_ok":false,"inbound_subscription":false,
+    "tables":[{"name":"public.items","layout_ok":false,"healthy":false},
+              {"name":"public.positions","layout_ok":true,"healthy":true}]}';
+SQL
+)
+    [[ $valid == t ]] || fail 'incorrect per-table layout or health report'
     reject 'unexpected layout admitted an unversioned write' sql -c "UPDATE items SET payload='blocked' WHERE id=1"
     reject 'repeat registration adopted a changed column' register A public.items
     check 'recorded column mapping changed' "SELECT pgmms.digest(physical||wire)='$original' FROM pgmms.tables WHERE table_name='items'"
