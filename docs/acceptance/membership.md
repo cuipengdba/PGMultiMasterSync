@@ -2,6 +2,24 @@
 
 [部署步骤](../MEMBERSHIP.md) · [English](../en/MEMBERSHIP.md) · [验收矩阵](../ACCEPTANCE.md)
 
+## T05 克隆库隔离与原节点恢复同步
+
+2026-12-23 UTC，在禁用外网的 Linux amd64 容器内运行[克隆演练](../../tests/membership-clone.sh)。使用 [71d49c9](https://github.com/cuipengdba/PGMultiMasterSync/commit/71d49c92be0f5137e945c55195985aef2b51fc34) 开发包、三个独立的 PostgreSQL 18.7 业务实例和三个 pgactive 2.1.10 传输实例。另用预建空库和两套服务配置走通 `--lab`，退出码为 0。这两种运行方式都在单机上完成，三台虚拟机仍需复验。
+
+1. 用 `CREATE DATABASE … TEMPLATE …` 在 C 上复制实验库。副本保留节点、组、控制器及代次，数据库 OID 已变。在副本写入键 50，值为 `copy-only`。
+2. 将服务 c 指向副本。状态检查仅身份不符，历史、布局和迁移检查通过。托管轮询和两个方向的直传都拒绝副本。副本下一批号仍为 2，保留 3 个包和 3 条回执，三个原库均无键 50。
+3. 切回原库 C，用同一主键写入 `original`，A、B 分别新增一行。经 pgactive 六向投递，再次接入副本仍被拒绝。原组下一轮六个方向均无新事务，三端各有 7 行，7 个行版本、6 个包和 6 条回执的摘要分别一致。控制器、成员身份及传输实例标识不变，未退役或换代。副本仍保留自己的写入。
+
+仅复现该场景可在源码根目录执行以下命令。
+
+```bash
+make managed-test PGMMS_SCENARIO=clone PGACTIVE_BUNDLE=/private/pgactive-lab-linux-amd64.tar.gz
+```
+
+使用专用实验机时，按[实验环境说明](archive.md#复现和限制)准备三个同名空库、私有目录、PG18 工具、pgactive 和连接文件。设置 `CASE_DATABASE=pgmms_recovery_demo`，服务 a、b、c 均指向对应实例上的这个库。另设 `PGMMS_CLONE_SERVICEFILE` 为当前用户持有、权限 0600 的独立普通文件的绝对路径。复制原服务配置，仅把 c 的库名改成 `pgmms_recovery_demo_copy`，为该库预设实验访问规则和凭据。脚本拒绝缺失、复用原文件、其他用户可读或符号链接的副本配置。
+
+在全新的私有实验目录中运行 `PGMMS_SCENARIO=clone bash "$script" --lab`，其中 `script` 指向源码中的 `tests/managed.sh`。C 上的实验账号须能创建数据库，复制时源库不能有其他连接，目标库须不存在。脚本保留实验库和副本，核对证据后清理并撤销临时权限。此场景无法验证在同一端点完整替换物理实例。
+
 ## T05 人工退役与未知原因移除
 
 2026-12-22 在两个互相独立、禁用外部网络的 Linux amd64 容器中分别运行[成员测试](../../tests/membership.sh)。每项使用三套独立的 PG18.7 业务实例和三个原版 pgactive 2.1.10 传输实例。开发程序 SHA-256 为 `2b3f7a056919720ff275404b8c7d2d6cb5d23c1c346fcff9a80518102e42d8b6`。两次退出码均为 0。

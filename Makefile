@@ -61,6 +61,7 @@ package:
 
 .PHONY: relay-test managed-test managed-upgrade-test native-test membership-test timeout-test timeout-reference
 membership-test:
+	$(MAKE) managed-test PGMMS_SCENARIO=clone
 	$(MAKE) managed-test PGMMS_SCENARIO=unknown
 	$(MAKE) managed-test PGMMS_SCENARIO=retire
 

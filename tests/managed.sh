@@ -21,7 +21,7 @@ if [[ $scenario == daemon ]];then
     scenario=compound
     source "$test_dir/daemon.sh"
 fi
-[[ $scenario =~ ^(wal|retire|unknown|ddl|compound|upgrade)$ ]]
+[[ $scenario =~ ^(wal|retire|unknown|clone|ddl|compound|upgrade)$ ]]
 lab=false
 resume=false
 if [[ ${1:-} == --lab ]]; then
@@ -29,6 +29,11 @@ if [[ ${1:-} == --lab ]]; then
     [[ -O . && $(stat -c %a .) == 700 && ${PGMMS:-} == /* && -x $PGMMS ]]
     [[ ${PGSERVICEFILE:-} == /* && -r $PGSERVICEFILE && ${PGPASSFILE:-} == /* && -r $PGPASSFILE ]]
     [[ -z ${PGHOSTADDR:-} && -z ${PGSERVICE:-} && -z ${PGDATA:-} ]]
+    if [[ $scenario == clone ]]; then
+        [[ $# == 1 && ${PGMMS_CLONE_SERVICEFILE:-} == /* && -s $PGMMS_CLONE_SERVICEFILE &&
+           -f $PGMMS_CLONE_SERVICEFILE && ! -L $PGMMS_CLONE_SERVICEFILE && -O $PGMMS_CLONE_SERVICEFILE &&
+           ! $PGMMS_CLONE_SERVICEFILE -ef $PGSERVICEFILE && $(stat -c %a "$PGMMS_CLONE_SERVICEFILE") == 600 ]]
+    fi
     lab=true
     if [[ $# == 3 && $2 == --resume-empty && $3 =~ ^t02\.[A-Za-z0-9]{8}$ ]]; then
         root=$PWD/$3

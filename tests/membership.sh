@@ -17,20 +17,15 @@ if ! $lab; then
     reject once
     [[ $(sql b "SELECT state FROM pgmms.members WHERE label='C'") == isolated ]]
     sql b "UPDATE pgmms.members SET state='active' WHERE label='C'"
-    # Copy the logical UUID and controller record to another database on C.
-    # The endpoint also incorporates the DB OID, so the clone cannot publish.
-    sql c 'CREATE DATABASE duplicate TEMPLATE postgres'
-    sed '/^\[c\]$/,$ s/^dbname=postgres$/dbname=duplicate/' "$PGSERVICEFILE" >duplicate.conf
-    [[ $(PGSERVICEFILE="$root/duplicate.conf" sql c 'SELECT current_database()') == duplicate ]]
-    PGSERVICEFILE="$root/duplicate.conf" sql c "INSERT INTO items VALUES(50,'clone')"
-    PGSERVICEFILE="$root/duplicate.conf" reject once
-    PGSERVICEFILE="$root/duplicate.conf" PGMMS_CONTROL="$controller/1" reject "$PGMMS" sync --db @a --peer @c
-    [[ $(sql a 'SELECT count(*) FROM items WHERE id=50') == 0 ]]
-    echo 'PASS: isolated membership and a copied UUID on a different database refused before publication'
+    echo 'PASS: an isolated member remained isolated on retry'
+fi
+if ! $lab || [[ $scenario == clone ]]; then
+    source "$test_dir/membership-clone.sh"
 fi
 echo 'PASS: unmanaged sync, stale epoch, fourth member and competing controller refused'
 
 case $PGMMS_SCENARIO in
+    clone) return 0 ;;
     unknown)
         # pgactive records k without an operator reason. Neither a prior
         # outage nor a healthy business UUID authorizes automatic adoption.

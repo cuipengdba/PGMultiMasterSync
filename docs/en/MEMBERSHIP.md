@@ -48,6 +48,18 @@ bash deploy/pgactive/managed.sh run /var/lib/pgmms/relay
 
 The controller records an intent, fences the old sockets, and persists the same retirement ID in all three databases. After interruption, use `once` or `run` in the original directory to finish the job. Keep all three service names configured. Once retirement completes, only the two survivors are contacted. C retains its history and any subsequent local writes. Disable its application writers and revoke its old credentials separately.
 
+## T05 clone and reconnect test
+
+Run this test only on disposable databases. The [test script](../../tests/membership-clone.sh) copies C into another database on the same server. The copy has the same logical member, group, controller and generation, but a different database OID. The controller and direct sync in both directions reject the copy before it can publish. When the original C writes a different value under the same key, all six pgactive paths resume. The three original databases agree on 7 rows, 7 versions, 6 packets and 6 receipts. A second attempt with the copy still fails. Both container setups passed, including the lab entry point. Validation across three guests is pending.
+
+```bash
+make managed-test PGMMS_SCENARIO=clone PGACTIVE_BUNDLE=/private/pgactive-lab-linux-amd64.tar.gz
+```
+
+For `--lab`, prepare three fresh instances with empty databases named `pgmms_recovery_demo`. Set `CASE_DATABASE` to this name and configure services a, b and c in `PGSERVICEFILE`. Prepare a separate service file owned by the test account, mode 0600, with only the database name for c changed to `pgmms_recovery_demo_copy`. Set `PGMMS_CLONE_SERVICEFILE` to its absolute path. Allow the test account to connect to the copy and create databases on C. The copy must be absent and the source must have no other sessions.
+
+With PostgreSQL 18 tools, pgactive, the absolute paths to `PGMMS` and `PGPASSFILE`, and a fresh private working directory ready, run `PGMMS_SCENARIO=clone bash "$script" --lab` where `script` points to [tests/managed.sh](../../tests/managed.sh) in the checkout. The test leaves the databases and copy for inspection. Remove the test resources and revoke temporary access after review. See the [recorded results](../acceptance/membership.md).
+
 ## Limits
 
 Use a trusted dedicated account. Protect the controller files and connection configuration. The controller UUID identifies the deployment and is not a secret. The endpoint check cannot distinguish a full physical replacement at an identical endpoint. Cross-controller consensus, automatic certificate revocation, founder retirement, takeover after loss of the controller directory and recovery without trusted history are outside this preview.
