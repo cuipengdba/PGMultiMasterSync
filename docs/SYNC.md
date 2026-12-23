@@ -15,6 +15,7 @@ createdb demo_b
 psql -X -v ON_ERROR_STOP=1 -d demo_a -c \
   'CREATE TABLE public.items(id bigint PRIMARY KEY,name text,stock integer)'
 pgmms init --node A --db demo_a --table public.items
+# 开发版可先执行 pgmms join --check --db demo_b --from demo_a
 pgmms invite --db demo_a | pgmms join --node B --db demo_b --from demo_a
 
 psql -X -v ON_ERROR_STOP=1 -d demo_a -c "INSERT INTO items VALUES(1,'tea',12)"
@@ -35,6 +36,9 @@ export PGSERVICEFILE=/etc/pgmms/pg_service.conf
 export PGPASSFILE=/etc/pgmms/pgpass
 pgmms doctor --db @a --table public.items
 pgmms init --db @a --node A --table public.items
+# 开发版可在邀请前分别检查两个目标库
+# pgmms join --check --db @b --from @a
+# pgmms join --check --db @c --from @a
 pgmms invite --db @a | pgmms join --node B --db @b --from @a
 pgmms invite --db @a | pgmms join --node C --db @c --from @a
 pgmms run --peers @a,@b,@c --once
@@ -52,7 +56,9 @@ bash deploy/pgactive/managed.sh run /var/lib/pgmms/relay
 pgmms run --peers @a,@b,@c
 ```
 
-从 A 邀请，运行服务时把 A 放在第一位，以便新成员信息先传到已有节点。邀请有效期 10 分钟，使用一次后失效。仅在可信终端用管道传递，不要存放在工单、命令参数或代码库里。邀请不能代替数据库授权。目标必须为空，建表、基线数据与注册在目标同一事务内提交。若源端已兑换邀请、目标端因断电或权限不足而失败，先核查两侧元数据，当前版本不会擅自撤销已分配的成员身份。
+开发版支持 `pgmms join --check --db @b --from @a`。它只读查询两端，无需节点名或邀请。退出码为 0 代表本次预检通过，返回 1 时请查看[权限与空库检查](DEPLOY.md#入组前检查空库和授权)。普通 `join` 会自动重新检查。如果明确提示 `join preflight failed before invitation redemption`，该次操作没有兑换邀请。修复权限后，仍在有效期内且未使用的原邀请可以重试。
+
+从 A 邀请，运行服务时把 A 放在第一位，以便新成员信息先传到已有节点。邀请有效期 10 分钟，使用一次后失效。仅在可信终端用管道传递，不要存放在工单、命令参数或代码库里。邀请不能代替数据库授权。目标必须为空，建表、基线数据与注册在目标同一事务内提交。若源端已兑换邀请、目标端因断电、磁盘已满或检查后权限变化而失败，先核查两侧元数据，当前版本不会擅自撤销已分配的成员身份。
 
 `run` 逐对执行两个方向的同步，每轮结束默认等待 10 秒。可用 `--interval 5s` 调整。节点离线时该对显示 `retry`，其它节点继续工作。恢复连接后会拉取落后的事务。`pending` 表示有事务被隔离或在等待前置版本。`--once` 在任一对失败或有未处理事务时退出 1。`status` 只描述所查节点，无法证明各库数据完全相同。
 

@@ -64,7 +64,7 @@ func exchange(ctx context.Context, database, action string, input []byte, init *
 		src = post
 	} else if action == "snapshot" || action == "baseline" || action == "before" || action == "prove" {
 		sql.WriteString("BEGIN ISOLATION LEVEL REPEATABLE READ;\n")
-	} else if bind {
+	} else if bind || action == "empty" || action == "join_scope" {
 		sql.WriteString("BEGIN READ ONLY;\n")
 	} else {
 		sql.WriteString("BEGIN;\n")
@@ -150,16 +150,15 @@ func Invite(ctx context.Context, database string) (string, error) {
 }
 
 func Join(ctx context.Context, target, source, label, token string) (json.RawMessage, error) {
-	raw, err := exchange(ctx, target, "empty", nil, nil)
+	pre, schemas, err := checkJoin(ctx, target, source)
 	if err != nil {
 		return nil, err
 	}
-	var pre struct{ Empty bool }
-	if json.Unmarshal(raw, &pre) != nil || !pre.Empty {
-		return nil, errors.New("join requires an empty PG18.7+ target database")
+	if !pre.OK {
+		return nil, errors.New("join preflight failed before invitation redemption, run pgmms join --check with --db and --from")
 	}
-	req, _ := json.Marshal(map[string]string{"label": label, "token": token})
-	raw, err = exchange(ctx, source, "snapshot", req, nil)
+	req, _ := json.Marshal(map[string]any{"label": label, "token": token, "schemas": schemas})
+	raw, err := exchange(ctx, source, "snapshot", req, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,13 @@ DECLARE
     data jsonb:='{}';
     images jsonb;
 BEGIN
+    -- A new schema may have been registered after the target preflight.
+    -- Require the same scope in this repeatable-read snapshot.
+    IF request->'schemas' IS DISTINCT FROM (
+        SELECT jsonb_agg(DISTINCT schema_name ORDER BY schema_name) FROM pgmms.tables
+    ) THEN
+        RAISE EXCEPTION 'registered schemas changed during join';
+    END IF;
     UPDATE pgmms.invites SET redeemed_by=peer
       WHERE digest=sha256(convert_to(request->>'token','UTF8')) AND redeemed_by IS NULL AND expires_at>clock_timestamp();
     IF NOT FOUND THEN RAISE EXCEPTION 'invalid or expired invitation'; END IF;

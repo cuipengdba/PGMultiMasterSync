@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- [Join preflight](docs/en/SYNC.md#preflight-a-new-member) checks both databases before redemption to avoid allocating a member when the target lacks required privileges. Run `pgmms join --check` separately to diagnose setup issues.
+
 - [Monitoring](docs/en/MONITOR.md) checks shared batch history at unequal positions to distinguish a fork after a stale restore from ordinary lag.
 - Check page checksums before the first relay start. A verified bad page in an unstarted, unpinned candidate triggers [quarantine and replacement within the same generation](docs/en/README.md#page-checks-before-the-first-relay-start).
 - `pgmms doctor` now reports missing permissions for schema creation, schema access, table locking and trigger installation. See [registration permissions](docs/en/README.md#check-registration-permissions).

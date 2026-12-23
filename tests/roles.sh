@@ -102,8 +102,66 @@ register >retry
 grep -q '"initialized": false' retry
 echo 'PASS: repeated registration reused the internal schema and existing triggers'
 
-admin roles_b 'GRANT CREATE ON DATABASE roles_b TO deploy_b'
-pgmms invite --db "$a" | pgmms join --db "$b" --node B --from "$a" >/dev/null
+# Preflight failures must not consume a token on A or install anything on B.
+pgmms invite --db "$a" >ticket
+untouched(){
+    [[ $(admin roles_b "SELECT to_regnamespace('pgmms') IS NULL") == t ]]
+    local counts
+    counts=$(admin roles_a 'SELECT count(*),count(redeemed_by),(SELECT count(*) FROM pgmms.members) FROM pgmms.invites')
+    if [[ $counts != '1|0|1' ]]; then
+        echo "unexpected invitations, redemptions and members after failed join: $counts" >&2
+        exit 1
+    fi
+}
+safe_report(){
+    if grep -Fqf ticket "$@" || grep -Fqf <(cut -d: -f5 pgpass) "$@" ||
+       grep -Eq 'inventory|deploy_[ab]|roles_[ab]|app_writer|127\.0\.0\.1' "$@"; then
+        echo 'join check exposed private data' >&2
+        exit 1
+    fi
+}
+probe(){ pgmms join --db "$b" --from "$a" --check </dev/null; }
+reject_join(){
+    denied pgmms join --db "$b" --from "$a" --node B <ticket
+    untouched
+    safe_report rejected.out rejected.err
+    denied probe
+    grep -q "\"$1\":false" rejected.out
+    grep -q '"ok":false' rejected.out
+    safe_report rejected.out rejected.err
+    untouched
+    echo "PASS: $1 blocked join before invitation redemption"
+}
+reject_join database_create
+admin roles_b 'GRANT CREATE ON DATABASE roles_b TO deploy_b;
+    REVOKE TEMP ON DATABASE roles_b FROM PUBLIC'
+reject_join temporary
+admin roles_b 'GRANT TEMP ON DATABASE roles_b TO deploy_b;
+    ALTER ROLE deploy_b IN DATABASE roles_b SET default_transaction_read_only=on'
+reject_join writable
+admin roles_b 'ALTER ROLE deploy_b IN DATABASE roles_b RESET default_transaction_read_only;
+    CREATE SCHEMA inventory;
+    GRANT USAGE ON SCHEMA inventory TO deploy_b'
+reject_join schema_create
+admin roles_b 'GRANT CREATE ON SCHEMA inventory TO deploy_b;
+    REVOKE USAGE ON SCHEMA inventory FROM deploy_b'
+reject_join schema_usage
+admin roles_b 'GRANT USAGE ON SCHEMA inventory TO deploy_b;
+    CREATE SCHEMA unrelated;
+    CREATE TABLE unrelated.busy(id int)'
+reject_join empty
+admin roles_b 'DROP TABLE unrelated.busy'
+admin roles_a 'REVOKE TEMP ON DATABASE roles_a FROM PUBLIC'
+reject_join source_ok
+admin roles_a 'GRANT TEMP ON DATABASE roles_a TO deploy_a'
+probe >report
+grep -q '"ok":true' report
+safe_report report
+untouched
+pgmms join --db "$b" --node B --from "$a" <ticket >/dev/null
+[[ $(admin roles_a 'SELECT count(*)=1 AND bool_and(redeemed_by IS NOT NULL) FROM pgmms.invites') == t ]]
+[[ $(admin roles_a 'SELECT count(*) FROM pgmms.members') == 2 ]]
+echo 'PASS: original invitation joined once after permissions recovered, unrelated schema ignored'
 for n in a b; do
     admin "roles_$n" 'GRANT USAGE ON SCHEMA inventory TO app_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON inventory.items TO app_writer'

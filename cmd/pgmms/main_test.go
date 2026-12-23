@@ -28,6 +28,8 @@ func TestInvalidInputDoesNotConnect(t *testing.T) {
 		"init --db shop --node A", "init --table public.items --db shop",
 		"init --node A --db shop --table items", "init --node A --db shop --table pg_catalog.pg_class",
 		"init --node A --db shop --table pgmms.outbox", "doctor --db shop --table public.t;DROP",
+		"join --check --db @b --from @a --node B", "join --check --db @a --from @a",
+		"join --check --db @b", "join --check --db @b --from postgresql://secret@host/db",
 		"status --db shop --node B", "status --db shop extra", "join --db shop",
 		"archive --space --dir relative", "archive --space --db shop --dir /private",
 		"archive --db shop --dir relative", "archive --db shop --dir relative --peer a",

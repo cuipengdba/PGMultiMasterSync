@@ -24,6 +24,7 @@ const help = `PGMultiMasterSync | 多主同步预览版
   pgmms doctor --db shop [--table public.items]
   pgmms init   --db shop --node A --table public.items
   pgmms status --db shop
+  pgmms join --check --db replica --from shop
   pgmms invite --db shop
   pgmms join --db replica --from shop --node B < invite.txt
   pgmms sync --db shop --peer replica

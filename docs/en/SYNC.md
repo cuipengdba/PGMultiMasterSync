@@ -10,6 +10,7 @@ createdb demo_a
 createdb demo_b
 psql -X -v ON_ERROR_STOP=1 -d demo_a -c 'CREATE TABLE public.items(id bigint PRIMARY KEY, name text, stock integer)'
 pgmms init --db demo_a --node A --table public.items
+# Development builds can run pgmms join --check --db demo_b --from demo_a first.
 pgmms invite --db demo_a | pgmms join --db demo_b --node B --from demo_a
 psql -X -d demo_a -c "INSERT INTO items VALUES (1,'tea',12)"
 psql -X -d demo_b -c "INSERT INTO items VALUES (2,'coffee',20)"
@@ -20,6 +21,16 @@ pgmms sync --db demo_a --peer demo_b
 Expect two rows on each side and zero new transactions in both directions on the second pass. The one-use token expires after ten minutes. Supply it through a pipe. Bootstrap requires an empty destination. If bootstrap fails after token redemption, preserve both databases and inspect membership before retrying.
 
 Use [libpq services](../../configs/pg_service.conf.example) with verified TLS and protected PGPASSFILE for remote nodes. Use `@a`, `@b` and `@c` in place of database names. The founder issues all invitations. Start `pgmms run --peers @a,@b,@c` with the founder first. The worker keeps polling other pairs when a connection fails. Use `--once` for a single pass.
+
+## Preflight a new member
+
+On development builds, run `pgmms join --check --db @b --from @a` after registering tables on A. This uses read-only queries on both databases. It needs no node name or invitation. Exit 0 means the checks passed. Exit 1 means a failed check or query. Invalid arguments return 2. The JSON report contains booleans only.
+
+- `source_ok` checks for an active, writable founder with registered tables, no controller binding and database `TEMP` privilege.
+- On B, check `empty`, `version_ok`, `utf8`, `writable` and `no_direct_pgactive`. Use an empty, writable PostgreSQL 18.7+ database in the 18.x series with UTF8 and no pgactive extension.
+- `database_create` and `temporary` check database `CREATE` and `TEMP` for the deployment role. For existing schemas required by the founder, `schema_usage` and `schema_create` check `USAGE` and `CREATE`. Leave unrelated schemas alone.
+
+Ordinary `join` repeats the checks and verifies the schema list inside the founder's snapshot transaction. If it reports `join preflight failed before invitation redemption`, fix the issue and retry with the same invitation while it remains valid and unused. The target stays unlocked between checks and installation. A permission change, disk failure or outage after redemption can still leave a member allocated on A. Inspect both databases before retrying in that case.
 
 ## Retry and verification
 
