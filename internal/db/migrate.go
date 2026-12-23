@@ -73,7 +73,7 @@ func Migrate(ctx context.Context, database, name string, input io.Reader) (json.
 	if err != nil {
 		return nil, err
 	}
-	return exchange(ctx, database, "migrate", plan, nil)
+	return exchange(ctx, database, "migrate", plan)
 }
 
 func Stage(ctx context.Context, database, name string, input io.Reader) (json.RawMessage, error) {
@@ -81,7 +81,7 @@ func Stage(ctx context.Context, database, name string, input io.Reader) (json.Ra
 	if err != nil {
 		return nil, err
 	}
-	return exchange(ctx, database, "migrate", plan, nil)
+	return exchange(ctx, database, "migrate", plan)
 }
 
 // A withdrawal is another ordered revision. It never erases the shadow or
@@ -92,7 +92,7 @@ func Withdraw(ctx context.Context, database, name string) (json.RawMessage, erro
 	}
 	plan, _ := json.Marshal(map[string]any{"name": "withdraw/" + name,
 		"steps": []map[string]string{{"op": "withdraw", "plan": name}}})
-	return exchange(ctx, database, "migrate", plan, nil)
+	return exchange(ctx, database, "migrate", plan)
 }
 
 // Only the founder supplies schema history. An ordinary member never issues
@@ -103,11 +103,11 @@ func catchUp(ctx context.Context, founder, peer string, a, b hello) (hello, erro
 		return b, errors.New("schema history mismatch, synchronize with the coordinator")
 	}
 	request, _ := json.Marshal(map[string]any{"node": a.Node, "peer": b.Node, "group": a.Group, "from": b.Revision, "base": b.Manifest, "target": a.Manifest})
-	data, err := exchange(ctx, founder, "changes", request, nil)
+	data, err := exchange(ctx, founder, "changes", request)
 	if err != nil {
 		return b, err
 	}
-	if _, err = exchange(ctx, peer, "upgrade", data, nil); err != nil {
+	if _, err = exchange(ctx, peer, "upgrade", data); err != nil {
 		return b, err
 	}
 	updated, err := inspect(ctx, peer, nil, "hello", "")

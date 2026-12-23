@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- [Join](docs/en/SYNC.md) holds the destination's installation lock from the empty database check through commit. Concurrent attempts with separate invitations can no longer allocate two members for that destination.
+
 - [Join preflight](docs/en/SYNC.md#preflight-a-new-member) checks both databases before redemption to avoid allocating a member when the target lacks required privileges. Run `pgmms join --check` separately to diagnose setup issues.
 
 - [Monitoring](docs/en/MONITOR.md) checks shared batch history at unequal positions to distinguish a fork after a stale restore from ordinary lag.

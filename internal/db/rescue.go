@@ -29,7 +29,7 @@ func fetchBodies(ctx context.Context, database, action, source string, h hello, 
 		"target": h.Node, "group": h.Group, "coordinator": h.Coordinator,
 		"manifest": h.Manifest, "needed": needed, "budget": budget, "source": source,
 	})
-	data, err := exchange(ctx, database, action, request, nil)
+	data, err := exchange(ctx, database, action, request)
 	if err != nil {
 		return "", nil, err
 	}

@@ -2,9 +2,40 @@ package db
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"testing"
 )
+
+func TestJoinTransaction(t *testing.T) {
+	first, install, err := joinScripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := []byte("hashtextextended('PGMultiMasterSync/init', 0)")
+	_, after, ok := bytes.Cut(first, lock)
+	if !ok || !bytes.Contains(after, []byte("to_regnamespace('pgmms')")) || !bytes.Contains(install, lock) {
+		t.Fatal("join must acquire the init lock before checking the catalog")
+	}
+	if !bytes.Contains(first, []byte("BEGIN ISOLATION LEVEL READ COMMITTED;")) ||
+		bytes.Contains(first, []byte("COMMIT;")) || bytes.Contains(install, []byte("\nBEGIN;")) ||
+		bytes.Count(install, []byte("\nCOMMIT;")) != 1 {
+		t.Fatal("target check and install must share a single transaction")
+	}
+}
+
+func TestCopyInput(t *testing.T) {
+	raw := bytes.Repeat([]byte("a'\\.\n业务数据"), 8193)
+	var buf bytes.Buffer
+	if err := copyInput(&buf, raw); err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := bytes.Cut(buf.Bytes(), []byte("FROM STDIN;\n"))
+	encoded, _, end := bytes.Cut(rest, []byte("\n\\.\n"))
+	if !ok || !end || string(encoded) != base64.StdEncoding.EncodeToString(raw) || bytes.Contains(buf.Bytes(), []byte("业务数据")) {
+		t.Fatal("COPY must receive one intact base64 payload")
+	}
+}
 
 func TestJoinReport(t *testing.T) {
 	var target joinTarget

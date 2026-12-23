@@ -42,7 +42,7 @@ func (s *packetStore) save(ctx context.Context, packets []json.RawMessage, group
 // Recovery uses the local receipt, never an archive-supplied acknowledgement.
 // Load and verify the complete missing set before opening a write transaction.
 func (s *packetStore) restore(ctx context.Context, database, peer string, h hello) (recovery, error) {
-	data, err := exchange(ctx, database, "missing", nil, nil)
+	data, err := exchange(ctx, database, "missing", nil)
 	if err != nil {
 		return recovery{}, err
 	}
@@ -58,7 +58,7 @@ func (s *packetStore) restore(ctx context.Context, database, peer string, h hell
 	if err != nil {
 		return recovery{}, errArchive
 	}
-	raw, err := exchange(ctx, database, "restore", request, nil)
+	raw, err := exchange(ctx, database, "restore", request)
 	if err != nil {
 		return recovery{}, err
 	}
@@ -94,7 +94,7 @@ func Archive(ctx context.Context, database, path string) (ArchiveReport, error) 
 		through := h.Received[id]
 		for after := int64(0); after < through; {
 			req, _ := json.Marshal(map[string]any{"node": h.Node, "group": h.Group, "origin": id, "after": after, "through": through})
-			raw, err := exchange(ctx, database, "archive", req, nil)
+			raw, err := exchange(ctx, database, "archive", req)
 			if err != nil {
 				return result, err
 			}

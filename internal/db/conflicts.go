@@ -9,11 +9,11 @@ import (
 // Every write is checked again under the same locks as inbound delivery.
 func Review(ctx context.Context, database, id, keep string) (json.RawMessage, error) {
 	if id == "" && keep == "" {
-		return exchange(ctx, database, "conflicts", nil, nil)
+		return exchange(ctx, database, "conflicts", nil)
 	}
 	req, err := json.Marshal(map[string]string{"id": id, "keep": keep})
 	if err != nil {
 		return nil, err
 	}
-	return exchange(ctx, database, "resolve", req, nil)
+	return exchange(ctx, database, "resolve", req)
 }

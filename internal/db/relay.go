@@ -133,7 +133,7 @@ func (d *delivery) relayPage(ctx context.Context, pair RelayPair, data json.RawM
 	pollUntil := time.Now().Add(10 * time.Second)
 	relayCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	reply, err := exchange(relayCtx, pair.Sender, "publish", data, nil)
+	reply, err := exchange(relayCtx, pair.Sender, "publish", data)
 	if ctx.Err() != nil {
 		return nil, "", ctx.Err()
 	}
@@ -150,7 +150,7 @@ func (d *delivery) relayPage(ctx context.Context, pair RelayPair, data json.RawM
 	req, _ := json.Marshal(map[string]any{"group": header.Group, "origin": header.Node, "first": header.Packets[0].Body.Batch, "last": header.Packets[len(header.Packets)-1].Body.Batch})
 	for attempt := 0; ; attempt++ {
 		d.RelayPolls++
-		got, err := exchange(relayCtx, pair.Receiver, "pull", req, nil)
+		got, err := exchange(relayCtx, pair.Receiver, "pull", req)
 		if ctx.Err() != nil {
 			return nil, "", ctx.Err()
 		}

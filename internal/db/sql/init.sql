@@ -5,6 +5,11 @@
 BEGIN;
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '5s';
+\if :{?joining}
+-- The manifest arrives over COPY after the target session has started.
+SELECT (entry->>'schema') || '.' || (entry->>'table') AS "table"
+FROM (SELECT pg_temp.input()->'manifest'->0 AS entry) AS first_table \gset
+\endif
 SET LOCAL pgmms.init_node = :'node';
 SET LOCAL pgmms.init_table = :'table';
 

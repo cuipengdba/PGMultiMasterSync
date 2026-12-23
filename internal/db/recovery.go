@@ -26,7 +26,7 @@ func evidence(ctx context.Context, peer, action string, v observation, wanted ma
 	if err != nil || len(req) > archiveLimit {
 		return nil, errBaseline
 	}
-	raw, err := exchange(ctx, peer, action, req, nil)
+	raw, err := exchange(ctx, peer, action, req)
 	if err != nil {
 		return nil, err
 	}

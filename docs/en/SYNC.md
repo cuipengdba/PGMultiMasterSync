@@ -30,7 +30,11 @@ On development builds, run `pgmms join --check --db @b --from @a` after register
 - On B, check `empty`, `version_ok`, `utf8`, `writable` and `no_direct_pgactive`. Use an empty, writable PostgreSQL 18.7+ database in the 18.x series with UTF8 and no pgactive extension.
 - `database_create` and `temporary` check database `CREATE` and `TEMP` for the deployment role. For existing schemas required by the founder, `schema_usage` and `schema_create` check `USAGE` and `CREATE`. Leave unrelated schemas alone.
 
-Ordinary `join` repeats the checks and verifies the schema list inside the founder's snapshot transaction. If it reports `join preflight failed before invitation redemption`, fix the issue and retry with the same invitation while it remains valid and unused. The target stays unlocked between checks and installation. A permission change, disk failure or outage after redemption can still leave a member allocated on A. Inspect both databases before retrying in that case.
+Ordinary `join` repeats the checks and verifies the schema list inside the founder's snapshot transaction. If it reports `join preflight failed before invitation redemption`, fix the issue and retry with the same invitation while it remains valid and unused. The standalone check does not reserve a destination.
+
+Ordinary `join` takes the same transaction-level advisory lock as `init` on the target and keeps that connection through installation. If two services point to the same database, a competing join returns `join target busy` before it redeems its invitation. Wait for the other command to finish, then check membership and the target before retrying. Keep the database dedicated to this operation. Arbitrary DDL and older clients can bypass the protection.
+
+The founder and destination commit separately. If you see `join installation unconfirmed after snapshot`, the founder has allocated a member and the target outcome is unknown. Check `pgmms status` on both databases and `pgmms.members` on the founder before issuing another invitation.
 
 ## Retry and verification
 

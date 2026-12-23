@@ -94,7 +94,7 @@ func observations(ctx context.Context, peers []string) ([]observation, error) {
 	var views []observation
 	ids, endpoints := map[string]bool{}, map[string]bool{}
 	for _, peer := range peers {
-		raw, err := exchange(ctx, peer, "baseline", nil, nil)
+		raw, err := exchange(ctx, peer, "baseline", nil)
 		if err != nil {
 			return nil, err
 		}

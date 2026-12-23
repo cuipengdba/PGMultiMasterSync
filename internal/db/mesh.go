@@ -7,10 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
-	"strings"
 )
 
 // Read the embedded templates by fixed names only. The wire never carries SQL.
@@ -22,7 +22,7 @@ func script(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, part := range []string{"mesh", "version", "migration", "isolation", "shadow", "advance", "seal", "authorize", "apply", "decision", "bootstrap", "receipts", "check_history", "controller", "witness"} {
+	for _, part := range []string{"mesh", "version", "migration", "isolation", "shadow", "advance", "seal", "authorize", "apply", "decision", "bootstrap", "receipts", "check_history", "controller", "witness", "empty"} {
 		marker := []byte("-- include " + part + ".sql")
 		if bytes.Contains(b, marker) {
 			src, e := queries.ReadFile("sql/" + part + ".sql")
@@ -37,39 +37,7 @@ func script(name string) ([]byte, error) {
 
 var controlID = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/[1-9][0-9]{0,7}$`)
 
-// Send values via stdin. Secrets and row images are never command-line
-// arguments or SQL literals. Refuse a malformed server response.
-func exchange(ctx context.Context, database, action string, input []byte, init *Request) (json.RawMessage, error) {
-	r := Request{Database: database}
-	if init != nil {
-		r = *init
-	}
-	if strings.HasPrefix(r.Database, "@") {
-		r.Database = "service=" + r.Database[1:]
-	}
-	src, err := script(action)
-	if err != nil {
-		return nil, err
-	}
-	bind := action == "pull" || action == "hello" || action == "archive_info"
-	var sql, stdout bytes.Buffer
-	if action == "init" {
-		sql.WriteString("\\set joining on\n")
-		pre, post, found := bytes.Cut(src, []byte("BEGIN;"))
-		if !found {
-			return nil, errors.New("invalid init script")
-		}
-		sql.Write(pre)
-		sql.WriteString("BEGIN;\n")
-		src = post
-	} else if action == "snapshot" || action == "baseline" || action == "before" || action == "prove" {
-		sql.WriteString("BEGIN ISOLATION LEVEL REPEATABLE READ;\n")
-	} else if bind || action == "empty" || action == "join_scope" {
-		sql.WriteString("BEGIN READ ONLY;\n")
-	} else {
-		sql.WriteString("BEGIN;\n")
-	}
-	sql.WriteString(`SET LOCAL search_path=pg_catalog,pg_temp;
+const sessionSettings = `SET LOCAL search_path=pg_catalog,pg_temp;
 SET LOCAL lock_timeout='5s';
 SET LOCAL TimeZone='UTC';
 SET LOCAL DateStyle='ISO, YMD';
@@ -77,7 +45,39 @@ SET LOCAL bytea_output='hex';
 SET LOCAL row_security=off;
 SET LOCAL client_min_messages=warning;
 SET LOCAL pgmms.client='7';
-`)
+`
+
+// copyInput keeps the payload out of SQL literals and command-line arguments.
+func copyInput(w io.Writer, input []byte) error {
+	if _, err := io.WriteString(w, "CREATE TEMP TABLE pgmms_input (data text) ON COMMIT DROP;\nCOPY pg_temp.pgmms_input FROM STDIN;\n"); err != nil {
+		return err
+	}
+	enc := base64.NewEncoder(base64.StdEncoding, w)
+	if _, err := enc.Write(input); err != nil {
+		return err
+	}
+	if err := enc.Close(); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, "\n\\.\nCREATE FUNCTION pg_temp.input() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT convert_from(decode(data,'base64'),'UTF8')::jsonb FROM pg_temp.pgmms_input $$;\n")
+	return err
+}
+
+func exchange(ctx context.Context, database, action string, input []byte) (json.RawMessage, error) {
+	src, err := script(action)
+	if err != nil {
+		return nil, err
+	}
+	bind := action == "pull" || action == "hello" || action == "archive_info"
+	var sql, stdout bytes.Buffer
+	if action == "snapshot" || action == "baseline" || action == "before" || action == "prove" {
+		sql.WriteString("BEGIN ISOLATION LEVEL REPEATABLE READ;\n")
+	} else if bind || action == "empty" || action == "join_scope" {
+		sql.WriteString("BEGIN READ ONLY;\n")
+	} else {
+		sql.WriteString("BEGIN;\n")
+	}
+	sql.WriteString(sessionSettings)
 	switch action {
 	case "invite", "snapshot", "baseline", "before", "prove", "hello", "export", "receive", "conflicts", "resolve", "archive_info", "archive", "missing", "rescue", "rebuild", "restore", "migrate", "changes", "upgrade":
 		// Refuse old handlers before redeeming an invitation or moving data.
@@ -101,23 +101,15 @@ SET LOCAL pgmms.client='7';
 		sql.WriteString(base64.StdEncoding.EncodeToString(input))
 		sql.WriteString("'\n\\g\n")
 	} else if input != nil {
-		sql.WriteString("CREATE TEMP TABLE pgmms_input (data text) ON COMMIT DROP;\nCOPY pg_temp.pgmms_input FROM STDIN;\n")
-		enc := base64.NewEncoder(base64.StdEncoding, &sql)
-		if _, err = enc.Write(input); err != nil {
+		if err = copyInput(&sql, input); err != nil {
 			return nil, err
 		}
-		if err = enc.Close(); err != nil {
-			return nil, err
-		}
-		sql.WriteString("\n\\.\nCREATE FUNCTION pg_temp.input() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT convert_from(decode(data,'base64'),'UTF8')::jsonb FROM pg_temp.pgmms_input $$;\n")
 	}
 	if !bind {
 		sql.Write(src)
 	}
-	if action != "init" {
-		sql.WriteString("\nCOMMIT;\n")
-	}
-	cmd := exec.CommandContext(ctx, "psql", arguments(r)...)
+	sql.WriteString("\nCOMMIT;\n")
+	cmd := exec.CommandContext(ctx, "psql", arguments(Request{Database: database})...)
 	cmd.Stdin = &sql
 	cmd.Stdout = &stdout
 	// Error detail may include key values or a line of COPY data.
@@ -138,7 +130,7 @@ SET LOCAL pgmms.client='7';
 }
 
 func Invite(ctx context.Context, database string) (string, error) {
-	raw, err := exchange(ctx, database, "invite", nil, nil)
+	raw, err := exchange(ctx, database, "invite", nil)
 	if err != nil {
 		return "", err
 	}
@@ -147,30 +139,6 @@ func Invite(ctx context.Context, database string) (string, error) {
 		return "", errors.New("invalid invitation response")
 	}
 	return token, nil
-}
-
-func Join(ctx context.Context, target, source, label, token string) (json.RawMessage, error) {
-	pre, schemas, err := checkJoin(ctx, target, source)
-	if err != nil {
-		return nil, err
-	}
-	if !pre.OK {
-		return nil, errors.New("join preflight failed before invitation redemption, run pgmms join --check with --db and --from")
-	}
-	req, _ := json.Marshal(map[string]any{"label": label, "token": token, "schemas": schemas})
-	raw, err := exchange(ctx, source, "snapshot", req, nil)
-	if err != nil {
-		return nil, err
-	}
-	var seed struct {
-		Manifest []struct{ Schema, Table string }
-	}
-	if json.Unmarshal(raw, &seed) != nil || len(seed.Manifest) == 0 {
-		return nil, errors.New("invalid bootstrap snapshot")
-	}
-	first := seed.Manifest[0]
-	r := Request{Database: target, Node: label, Table: first.Schema + "." + first.Table}
-	return exchange(ctx, target, "init", raw, &r)
 }
 
 type hello struct {
@@ -227,7 +195,7 @@ type Result struct {
 }
 
 func inventory(ctx context.Context, database, action string, limits []byte) (hello, error) {
-	data, err := exchange(ctx, database, action, limits, nil)
+	data, err := exchange(ctx, database, action, limits)
 	if err != nil {
 		return hello{}, err
 	}
@@ -288,7 +256,7 @@ func deliver(ctx context.Context, from, to string, source, target hello, pair Re
 	high := int64(-1)
 	for {
 		request, _ := json.Marshal(map[string]any{"node": target.Node, "group": target.Group, "manifest": target.Manifest, "received": map[string]int64{source.Node: start}})
-		data, err := exchange(ctx, from, "export", request, nil)
+		data, err := exchange(ctx, from, "export", request)
 		if err != nil {
 			return d, err
 		}
@@ -330,7 +298,7 @@ func deliver(ctx context.Context, from, to string, source, target hello, pair Re
 				d.Path = path
 			}
 		}
-		receipt, err := exchange(ctx, to, "receive", data, nil)
+		receipt, err := exchange(ctx, to, "receive", data)
 		if err != nil {
 			return d, err
 		}
