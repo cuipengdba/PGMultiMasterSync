@@ -96,4 +96,4 @@ relay-test managed-test managed-upgrade-test native-test timeout-test timeout-re
 	  --mount "type=bind,source=$(abspath $(PGACTIVE_BUNDLE)),target=/input/pgactive.tgz,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/deploy/pgactive,target=/code/deploy/pgactive,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/tests,target=/code/tests,readonly" \
-	  --entrypoint bash $(PG_IMAGE) -ec 'tar xzf /input/pgactive.tgz -C /; exec gosu postgres timeout 620 bash /code/tests/$(firstword $(subst -, ,$@)).sh $(if $(filter timeout-reference,$@),reference)'
+	  --entrypoint bash $(PG_IMAGE) -ec 'tar xzf /input/pgactive.tgz -C /; $(if $(filter native-test,$@),gosu postgres timeout 620 bash /code/tests/native-rehearsal.sh &&) exec gosu postgres timeout 620 bash /code/tests/$(firstword $(subst -, ,$@)).sh $(if $(filter timeout-reference,$@),reference)'

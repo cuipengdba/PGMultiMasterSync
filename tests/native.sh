@@ -1,36 +1,15 @@
 #!/usr/bin/env bash
-# T12. Switch from native pgactive to a new pair on two disposable
-# instances in an offline container. Never use an existing database.
+# T12. Offline Unix sockets by default, or two new dedicated TCP instances
+# and a third machine running the checks. Never use an existing database.
 set -Eeuo pipefail
 trap 'echo "native preflight failed line=$LINENO caller=${BASH_LINENO[0]:-main}" >&2' ERR
 umask 077
-[[ $# == 0 && -f /.dockerenv && $(id -un) == postgres && $(ls /sys/class/net) == lo ]] || exit 64
-unset PGHOSTADDR PGHOST PGDATA PGSERVICE PGPORT PGOPTIONS
-export PATH=/usr/lib/postgresql/18/bin:$PATH LC_ALL=C TZ=UTC PGCONNECT_TIMEOUT=5
-root=$(mktemp -d /tmp/native.XXXXXXXX)
-cd "$root"
-export PGUSER=postgres PGSERVICEFILE=$root/services
-bin=/opt/pgmms
-declare -A port=([a]=17501 [b]=17502)
-cleanup(){
-    local rc=$? n
-    trap - EXIT
-    for n in b a;do
-        if [[ -e $n/postmaster.pid ]];then pg_ctl -D "$n" -m fast -w stop >/dev/null || rc=1;fi
-    done
-    exit "$rc"
-}
-trap cleanup EXIT
+unset PGHOSTADDR PGHOST PGDATA PGSERVICE PGPORT PGOPTIONS PGDATABASE PGPASSWORD PGMMS_ARCHIVE
+export LC_ALL=C TZ=UTC PGCONNECT_TIMEOUT=5
+test_dir=$(cd "$(dirname "$0")" && pwd -P)
 sql(){ psql -XqAtw -v ON_ERROR_STOP=1 -d "service=$1" -c "$2"; }
-dsn(){ echo "host=$root port=${port[$1]} user=postgres dbname=postgres"; }
-for n in a b;do
-    initdb --no-locale -E UTF8 --auth-local=peer --auth-host=reject -D "$n" >/dev/null
-    printf '[%s]\nhost=%s\nport=%s\ndbname=postgres\n' "$n" "$root" "${port[$n]}" >>"$PGSERVICEFILE"
-    cat >>"$n/postgresql.conf" <<EOF
-listen_addresses=''
-port=${port[$n]}
-unix_socket_directories='$root'
-unix_socket_permissions=0700
+native_config(){
+    cat <<'EOF'
 shared_buffers='24MB'
 max_connections=24
 wal_level=logical
@@ -42,13 +21,54 @@ max_worker_processes=24
 shared_preload_libraries='pgactive'
 output_plugin_libraries='pgactive,pgoutput'
 EOF
-    pg_ctl -D "$n" -l "$n.log" -w start >/dev/null
-done
+}
+if [[ $# != 0 ]]; then
+    source "$test_dir/native-lab.sh"
+    tcp=true
+    case "$1:$#" in
+        --serve:2) native_settings; native_serve "$2"; exit 0 ;;
+        --lab:1) native_settings; native_connect ;;
+        *) exit 64 ;;
+    esac
+else
+    [[ -f /.dockerenv && $(id -un) == postgres && $(ls /sys/class/net) == lo ]] || exit 64
+    export PATH=/usr/lib/postgresql/18/bin:$PATH
+    tcp=false
+    root=$(mktemp -d /tmp/native.XXXXXXXX)
+    cd "$root"
+    export PGUSER=postgres PGSERVICEFILE=$root/services
+    bin=/opt/pgmms
+    declare -A port=([a]=17501 [b]=17502)
+    cleanup(){
+        local rc=$? n
+        trap - EXIT
+        for n in b a;do
+            if [[ -e $n/postmaster.pid ]];then pg_ctl -D "$n" -m fast -w stop >/dev/null || rc=1;fi
+        done
+        exit "$rc"
+    }
+    trap cleanup EXIT
+    dsn(){ echo "host=$root port=${port[$1]} user=postgres dbname=postgres"; }
+    for n in a b;do
+        initdb --no-locale -E UTF8 --auth-local=peer --auth-host=reject -D "$n" >/dev/null
+        printf '[%s]\nhost=%s\nport=%s\ndbname=postgres\n' "$n" "$root" "${port[$n]}" >>"$PGSERVICEFILE"
+        cat >>"$n/postgresql.conf" <<EOF
+listen_addresses=''
+port=${port[$n]}
+unix_socket_directories='$root'
+unix_socket_permissions=0700
+EOF
+        native_config >>"$n/postgresql.conf"
+        pg_ctl -D "$n" -l "$n.log" -w start >/dev/null
+    done
+    createdb -h "$root" -p "${port[a]}" probe
+    printf '[probe]\nhost=%s\nport=%s\ndbname=probe\n' "$root" "${port[a]}" >>"$PGSERVICEFILE"
+    createdb -h "$root" -p "${port[b]}" successor
+    printf '[new_b]\nhost=%s\nport=%s\ndbname=successor\n' "$root" "${port[b]}" >>"$PGSERVICEFILE"
+fi
 # A successful registration must not make a later competing replay path
 # invisible to monitoring. Installing pgactive in this one database must
 # leave the other database on the same instance unaffected.
-createdb -h "$root" -p "${port[a]}" probe
-printf '[probe]\nhost=%s\nport=%s\ndbname=probe\n' "$root" "${port[a]}" >>"$PGSERVICEFILE"
 sql probe 'CREATE TABLE public.items(id integer PRIMARY KEY, qty integer)'
 "$bin" init --db @probe --node P --table public.items >/dev/null
 "$bin" status --db @probe >initial.json
@@ -84,7 +104,9 @@ converged(){
         done
         [[ $(sql "$n" "SELECT string_agg(id::text||'='||qty::text,',' ORDER BY id) FROM public.items") == "$1" ]]
         [[ $(sql "$n" "SELECT count(*)=1 FROM pg_replication_slots WHERE plugin='pgactive' AND active AND wal_status<>'lost'") == t ]]
+        if $tcp; then native_sender "$n"; fi
     done
+    if $tcp; then echo 'PASS T12: both active slots streaming to the expected TCP peers'; fi
 }
 sql a 'INSERT INTO public.items VALUES(1,10)'
 sql b 'INSERT INTO public.items VALUES(2,20)'
@@ -146,8 +168,6 @@ echo 'PASS T12: both detached nodes refused registration until the local extensi
 
 # Keep the old B database intact. Import the verified A snapshot into
 # a new empty database on B, without attempting to merge populated copies.
-createdb -h "$root" -p "${port[b]}" successor
-printf '[new_b]\nhost=%s\nport=%s\ndbname=successor\n' "$root" "${port[b]}" >>"$PGSERVICEFILE"
 "$bin" init --db @a --node A --table public.items >/dev/null
 "$bin" invite --db @a | "$bin" join --db @new_b --node B --from @a >/dev/null
 [[ $(items new_b) == '1=11,2=21' ]]

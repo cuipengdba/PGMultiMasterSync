@@ -40,6 +40,33 @@
 
 [订阅测试](../../tests/subscription.sh)已加入 `make integration`。这项检查只识别本库当前记录的[订阅表映射](https://www.postgresql.org/docs/18/catalog-pg-subscription-rel.html)。不阻止管理员并发改变复制配置，也不能恢复外部路径已经覆盖的数据。
 
+## 三机 TCP 演练入口
+
+[English](#t12-over-tcp) · [实验实例](../../tests/native-lab.sh) · [本地回归](../../tests/native-rehearsal.sh)
+
+2026-12-24 用 PostgreSQL 18.7 和 pgactive 2.1.10 在隔离容器中演练了三机命令。两套新实例绑定不同的回环地址，第三个地址作为控制端。登记前后各检查一次双向回放，同时从两端复制槽的活动进程核对流复制状态和对端地址。解除原生组后完成切换，再次装入扩展时两个投递方向都被拦截。移除扩展后两端各有 4 个行版本、4 个事务包和 4 份回执，下一轮双向都是零事务。**三台虚拟机的实测仍待完成。**
+
+`make native-test` 依次覆盖 TCP 和 Unix 套接字。TCP 负例包括地址重复、A/B 互换、控制端来源不符、系统标识不符、口令错误、权限过宽、接替库非空和重复运行。控制器在写入探针前检查全部四个数据库。测试另查服务文件和本轮日志中有无测试口令。
+
+### 在隔离内网复验
+
+只在三台专用 Linux 实验机上执行。A 和 B 会各自新建一个实例并启用实验超级用户。C 通过 TCP 操作两个实例。采用 SCRAM 认证，未启用 TLS。只允许三台实验机互访，禁止接入生产网。
+
+1. 使用同一提交的源码测试脚本。将 PostgreSQL 18.7 工具放在 `PATH` 前部，在 A 和 B 安装匹配的 pgactive 2.1.10 和 `pgactive_dump`。三端使用非 root 账号，在仓库外分别进入当前用户拥有、模式为 `0700` 的新空目录。向目录外写入运行日志。
+2. 三端导出相同的 `CASE_DATABASE`，例如 `pgmms_native_trial1`，以及各自对应的三个互异私网 IPv4 地址 `CASE_A`、`CASE_B`、`CASE_C`。A、B 使用端口 17512。单独生成一次随机口令文件，内容为 64 个小写十六进制字符和一个换行。通过安全通道分发到各机工作目录之外，权限设为 `0600`。各机将 `CASE_KEY` 设为该文件的绝对路径，`SCRIPT` 设为 `tests/native.sh` 的绝对路径，并导出变量。
+3. 在 A 执行 `bash "$SCRIPT" --serve a`，在 B 执行 `bash "$SCRIPT" --serve b`。保持进程运行。两端分别出现 `ready` 文件后，从各自目录的 `identity` 读取系统标识。
+4. 在 C 导出 A、B 的标识 `CASE_ID_A`、`CASE_ID_B` 以及候选程序的绝对路径 `PGMMS`，执行 `bash "$SCRIPT" --lab`。保留三端退出码、构建摘要和已脱敏的结果。
+5. 无论成功或失败，都在 A、B 各自的实验工作目录另开终端执行 `touch stop`，等待两个进程正常退出。检查各自的 `db/postmaster.pid` 已消失。不要上传实验目录、原始连接文件、口令或数据库文件。下一轮使用新目录和新口令。
+
+### T12 over TCP
+
+The rehearsal used separate loopback addresses inside one offline container. It tested SCRAM, two-way native replay, refusal to register, cutover to an empty successor and catch-up after the competing extension was removed. It also rejected a wrong endpoint, controller, system ID, key and occupied successor. Cross-VM verification is pending.
+
+1. Use three dedicated Linux guests on an isolated private network. The test creates disposable superuser accounts and uses SCRAM without TLS. Put the PostgreSQL 18.7 tools first on `PATH`. Install pgactive 2.1.10 and `pgactive_dump` on A and B. Run as a non-root user from a fresh, owned `0700` directory on each guest. Keep logs outside those directories.
+2. On all three hosts export `SCRIPT` pointing to the same revision of `tests/native.sh`, `CASE_DATABASE=pgmms_native_trial1` and three distinct private IPv4 addresses in `CASE_A`, `CASE_B` and `CASE_C`. A and B listen on port 17512. Distribute one fresh secret file with 64 random lowercase hex digits followed by a newline through a secure channel. Export its absolute path outside each work directory as `CASE_KEY`. Use mode `0600`.
+3. Run `bash "$SCRIPT" --serve a` on A and `bash "$SCRIPT" --serve b` on B. When both have written `ready`, copy each system identifier from `identity`. On C export them as `CASE_ID_A` and `CASE_ID_B`, set and export the absolute candidate binary path as `PGMMS` and run `bash "$SCRIPT" --lab`.
+4. Even after a failure, run `touch stop` in each server work directory from another shell. Wait for both processes and check that both `db/postmaster.pid` files are gone. Keep exit codes, build hashes and sanitized results only. Use new directories and credentials for each run.
+
 ## 复现
 
 按[传输实例说明](../../deploy/pgactive/README.md)准备匹配的扩展包后执行以下命令。

@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- [T12 双写测试](docs/acceptance/native.md#三机-tcp-演练入口)支持在两台实验机建立临时实例，从第三台核对身份、双向回放、接管拦截和切换后的补传。
+
 - [归档容量保护](docs/ARCHIVE.md)增加 inode 检查。可用字节充足时也能识别文件数量限制，写入前按预计使用率判断，并由巡检报告余量。
 
 - [双写保护](docs/acceptance/native.md)新增 PostgreSQL 内置逻辑订阅检查。发现已登记表存在订阅映射时暂停该库的同步，巡检报告 `native-replication`。

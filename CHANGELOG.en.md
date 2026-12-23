@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- [T12](docs/acceptance/native.md#t12-over-tcp) can start two disposable PostgreSQL instances on separate hosts and check identity, native replay, registration refusal and catch-up from a third host.
+
 - [Archive capacity checks](docs/en/ARCHIVE.md) now detect inode pressure even when free bytes are plentiful. The controller checks projected usage before writing and the monitor exports inode metrics.
 
 - [Replication checks](docs/en/README.md) now detect built-in PostgreSQL subscriptions on registered tables. Sync pauses for the affected database and the monitor reports `native-replication`.

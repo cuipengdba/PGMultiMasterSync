@@ -21,6 +21,8 @@ jobs:
           bash -n tests/membership.sh
           bash -n tests/membership-clone.sh
           bash -n tests/native.sh
+          bash -n tests/native-lab.sh
+          bash -n tests/native-rehearsal.sh
           bash -n tests/storage.sh
           bash -n tests/network.sh
           bash -n tests/replay.sh
