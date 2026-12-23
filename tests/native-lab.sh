@@ -45,6 +45,9 @@ cluster_name='${CASE_DATABASE}_$node'
 port=$PGPORT
 listen_addresses='$PGHOST'
 unix_socket_directories=''
+# Like the VM business fixtures, support stripped-down PostgreSQL runtimes
+# where the optional LLVM dependency of llvmjit.so is not installed.
+jit=off
 EOF
     native_config >>"$dir/postgresql.conf"
     for ip in "$CASE_A" "$CASE_B" "$CASE_C"; do
@@ -94,6 +97,7 @@ native_connect(){
             "$n" "${host[$node]}" "$PGPORT" "$PGUSER" "$database" >>"$PGSERVICEFILE"
         id=$(sql "$n" "SELECT system_identifier FROM pg_control_system()
             WHERE current_setting('server_version_num')::int BETWEEN 180007 AND 189999
+              AND current_setting('jit')='off'
               AND current_setting('cluster_name')='${CASE_DATABASE}_$node'
               AND current_database()='$database' AND current_user='pgmms_native'
               AND inet_server_addr()='${host[$node]}'::inet AND inet_client_addr()='$CASE_C'::inet

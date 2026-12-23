@@ -48,6 +48,8 @@
 
 `make native-test` 依次覆盖 TCP 和 Unix 套接字。TCP 负例包括地址重复、A/B 互换、控制端来源不符、系统标识不符、口令错误、权限过宽、接替库非空和重复运行。控制器在写入探针前检查全部四个数据库。测试另查服务文件和本轮日志中有无测试口令。
 
+随后用三个独立 Linux 账号及各自的运行目录重复 TCP 测试。精简环境带有 `llvmjit.so`，缺少它需要的 LLVM 动态库，首次在登记探针表时中止。现仅在 `--serve` 创建的两个临时实例中关闭 JIT，控制端在预检时核对该设置。相同运行环境重测通过。Unix 套接字用例保留默认配置。
+
 ### 在隔离内网复验
 
 只在三台专用 Linux 实验机上执行。A 和 B 会各自新建一个实例并启用实验超级用户。C 通过 TCP 操作两个实例。采用 SCRAM 认证，未启用 TLS。只允许三台实验机互访，禁止接入生产网。
@@ -61,6 +63,8 @@
 ### T12 over TCP
 
 The rehearsal used separate loopback addresses inside one offline container. It tested SCRAM, two-way native replay, refusal to register, cutover to an empty successor and catch-up after the competing extension was removed. It also rejected a wrong endpoint, controller, system ID, key and occupied successor. Cross-VM verification is pending.
+
+A second rehearsal used three separate Linux accounts and a relocatable PostgreSQL installation per account. The initial probe failed because the JIT module needed a missing LLVM library. Only the two temporary TCP servers now run with JIT disabled. The same rehearsal passed after this change.
 
 1. Use three dedicated Linux guests on an isolated private network. The test creates disposable superuser accounts and uses SCRAM without TLS. Put the PostgreSQL 18.7 tools first on `PATH`. Install pgactive 2.1.10 and `pgactive_dump` on A and B. Run as a non-root user from a fresh, owned `0700` directory on each guest. Keep logs outside those directories.
 2. On all three hosts export `SCRIPT` pointing to the same revision of `tests/native.sh`, `CASE_DATABASE=pgmms_native_trial1` and three distinct private IPv4 addresses in `CASE_A`, `CASE_B` and `CASE_C`. A and B listen on port 17512. Distribute one fresh secret file with 64 random lowercase hex digits followed by a newline through a secure channel. Export its absolute path outside each work directory as `CASE_KEY`. Use mode `0600`.
