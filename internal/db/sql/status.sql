@@ -78,8 +78,8 @@ WITH registered AS (
 \endif
 tracked AS (
     SELECT t.schema_name || '.' || t.table_name AS name,
-      t.layout_ok,
-      coalesce(t.layout_ok AND c.relname=t.table_name AND n.nspname=t.schema_name AND
+      t.layout_ok, sub.srrelid IS NOT NULL AS inbound_subscription,
+      coalesce(sub.srrelid IS NULL AND t.layout_ok AND c.relname=t.table_name AND n.nspname=t.schema_name AND
         t.pk_columns=(SELECT array_agg(a.attname::text ORDER BY k.ord)
             FROM pg_index i
             CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(num,ord)
@@ -93,11 +93,13 @@ tracked AS (
                 OR (g.tgname='pgmms_block_truncate' AND g.tgtype=34))),false) AS healthy
     FROM registered t LEFT JOIN pg_class c ON c.oid=t.relid
     LEFT JOIN pg_namespace n ON n.oid=c.relnamespace
+    LEFT JOIN (SELECT DISTINCT srrelid FROM pg_subscription_rel) sub ON sub.srrelid=t.relid
 )
 SELECT json_build_object(
     'ok',:'no_direct_pgactive'::boolean AND coalesce((SELECT bool_and(healthy) FROM tracked),false) AND :conflicts=0 AND :waiting=0 AND :invalid_values=0 AND :'history_ok'::boolean
         AND :'identity_ok'::boolean AND :'migrations_ok'::boolean AND :'local_state'='active',
     'no_direct_pgactive',:'no_direct_pgactive'::boolean,
+    'inbound_subscription',coalesce((SELECT bool_or(inbound_subscription) FROM tracked),false),
     'local_state',:'local_state','identity_ok',:'identity_ok'::boolean,'generation',:generation,
     'ddl_revision',:ddl_revision,'migrations_ok',:'migrations_ok'::boolean,
     'unrepresentable',:invalid_values,'staged',:'proposals'::json,'conversion_holds',:conversions,

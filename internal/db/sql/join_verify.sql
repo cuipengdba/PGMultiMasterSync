@@ -12,6 +12,7 @@ SELECT json_build_object(
     'ok',true,
     'kind',CASE WHEN c.owner_id IS NOT NULL OR c.retired_id IS NOT NULL
         OR pg_is_in_recovery() OR EXISTS (SELECT FROM pg_extension WHERE extname='pgactive')
+        OR EXISTS (SELECT FROM pgmms.tables t JOIN pg_subscription_rel s ON s.srrelid=t.relid)
         THEN 'unsupported' ELSE 'installed' END,
     'group',m.group_id,'local',n.node_id,'founder',m.coordinator,'founder_name',f.label,
     'assigned',chosen.member_id,

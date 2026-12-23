@@ -95,7 +95,7 @@ func inspectPeer(index int, o observation, total int) peer {
 			p.Alerts = append(p.Alerts, name)
 		}
 	}
-	alert(!s.NoDirect, "native-replication")
+	alert(!s.NoDirect || s.InboundSubscription, "native-replication")
 	alert(!s.IdentityOK || s.State != "active" || len(s.Active) != total || !s.Active[s.Node] || !s.Active[s.Coordinator], "membership")
 	alert(!s.LayoutOK || !s.MigrationsOK, "schema")
 	alert(!s.HistoryOK || s.Through != s.Spans[s.Node].Count, "history-gap")

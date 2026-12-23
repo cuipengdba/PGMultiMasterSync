@@ -219,6 +219,9 @@ BEGIN
     IF to_regclass(format('%I.%I', ns, tbl))::oid IS DISTINCT FROM source_oid THEN
         RAISE EXCEPTION 'table % changed during initialization, retry', target;
     END IF;
+    IF EXISTS (SELECT FROM pg_subscription_rel WHERE srrelid=source_oid) THEN
+        RAISE EXCEPTION 'refusing to capture a logical subscription target';
+    END IF;
     IF EXISTS (SELECT 1 FROM pg_inherits WHERE inhrelid = source_oid OR inhparent = source_oid) THEN
         RAISE EXCEPTION 'inheritance is not supported for %', target;
     END IF;

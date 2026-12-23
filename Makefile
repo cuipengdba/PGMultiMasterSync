@@ -31,7 +31,7 @@ integration:
 	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-monitor-linux-amd64,target=/opt/pgmms-monitor,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-linux-amd64,target=/opt/pgmms,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/tests,target=/tests,readonly" \
-	  --entrypoint bash $(PG_IMAGE) -ec 'exec timeout 540s bash /tests/backup.sh'
+	  --entrypoint bash $(PG_IMAGE) -ec 'timeout 240s bash /tests/subscription.sh && exec timeout 540s bash /tests/backup.sh'
 
 .PHONY: storage-test
 storage-test:

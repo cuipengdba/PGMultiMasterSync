@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- [双写保护](docs/acceptance/native.md)新增 PostgreSQL 内置逻辑订阅检查。发现已登记表存在订阅映射时暂停该库的同步，巡检报告 `native-replication`。
+
 - [托管升级演练](docs/acceptance/upgrade.md)支持从 v0.8.0 或 v0.9.0 起步，按成员标识核对六向投递，验证归档故障后回退可保留同一事务中的更新、删除与新增。
 
 - [重复投递](docs/acceptance/replay.md)时重新核对已存事务包和本地回执，发现原包损坏、回执缺失或事件顺序不一致时回滚本次接收。

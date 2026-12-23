@@ -88,7 +88,15 @@ func exchange(ctx context.Context, database, action string, input []byte) (json.
 				return nil, errors.New("invalid controller identity")
 			}
 			// Fixed action names and a strictly validated UUID/generation only.
-			fmt.Fprintf(&sql, "DO $$ BEGIN PERFORM pgmms.authorize('%s','%s'); END $$;\n", action, control)
+			// Check the current subscription mappings on every exchange, including
+			// groups installed before this guard. Disabled mappings can resume.
+			fmt.Fprintf(&sql, `DO $$ BEGIN
+    PERFORM pgmms.authorize('%s','%s');
+    IF EXISTS (SELECT FROM pgmms.tables t JOIN pg_subscription_rel s ON s.srrelid=t.relid) THEN
+        RAISE EXCEPTION 'registered table is a logical subscription target';
+    END IF;
+END $$;
+`, action, control)
 		}
 	}
 	if bind {

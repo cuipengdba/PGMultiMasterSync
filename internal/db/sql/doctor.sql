@@ -10,6 +10,7 @@ WITH target AS (
         current_setting('server_version_num')::int BETWEEN 180007 AND 189999 AS version_ok,
         NOT pg_is_in_recovery() AND NOT current_setting('default_transaction_read_only')::boolean AS writable,
         NOT EXISTS (SELECT FROM pg_extension WHERE extname = 'pgactive') AS no_direct_pgactive,
+        EXISTS (SELECT FROM pg_subscription_rel WHERE srrelid=(SELECT oid FROM target)) AS inbound_subscription,
         NOT EXISTS (SELECT FROM pg_namespace WHERE nspname='pgmms'
                     AND (pg_get_userbyid(nspowner) <> current_user OR
                          obj_description(oid,'pg_namespace') IS DISTINCT FROM 'PGMultiMasterSync/v1')) AS schema_available,
@@ -40,11 +41,12 @@ WITH target AS (
 )
 SELECT json_build_object(
     'ok',version_ok AND writable AND no_direct_pgactive AND schema_available AND schema_privileges
-        AND (:'table'='' OR (ordinary_table AND primary_key AND supported_columns
+        AND (:'table'='' OR (ordinary_table AND primary_key AND supported_columns AND NOT inbound_subscription
             AND table_schema_usage AND table_lock_privilege AND trigger_ready)),
     'database',current_database(),'postgres',current_setting('server_version'),
     'version_ok',version_ok,'writable',writable,'no_direct_pgactive',no_direct_pgactive,
     'schema_available',schema_available,'schema_privileges',schema_privileges,
+    'inbound_subscription',CASE WHEN :'table'<>'' THEN inbound_subscription END,
     'table_schema_usage',CASE WHEN :'table'<>'' THEN table_schema_usage END,
     'table_lock_privilege',CASE WHEN :'table'<>'' THEN table_lock_privilege END,
     'trigger_ready',CASE WHEN :'table'<>'' THEN trigger_ready END,

@@ -25,6 +25,7 @@ type MonitorSample struct {
 	LayoutOK                                       bool   `json:"layout_ok"`
 	MigrationsOK                                   bool   `json:"migrations_ok"`
 	NoDirect                                       bool   `json:"no_direct_pgactive"`
+	InboundSubscription                            bool   `json:"inbound_subscription"`
 	State                                          string `json:"local_state"`
 	Generation                                     int64
 	Conflicts, Waiting, Unrepresentable, Events    int64

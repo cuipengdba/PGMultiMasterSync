@@ -51,7 +51,7 @@ pgmms join --verify --db @b --from @a --node B
 | `unassigned` | A has no such label and B has no `pgmms` schema. Run `join --check` and check invitation validity before retrying |
 | `mismatch` | Identity or redemption evidence differs. Check the node name, service selection and backup history before retrying |
 | `inactive` | Check for isolation, retirement or an inconsistent local label |
-| `unsupported` | Check for controller binding, a retirement marker, recovery or a direct pgactive installation. Use [membership management](MEMBERSHIP.md) for managed groups |
+| `unsupported` | Check for controller binding, a retirement marker, recovery, a direct pgactive installation or an inbound subscription on a registered table. Use [membership management](MEMBERSHIP.md) for managed groups |
 | `unknown` | Check connectivity, deployment role, installation and version. Preserve the current state |
 
 Only `matched` returns `ok=true` and exits 0. Other states exit 1. Invalid arguments exit 2. The two databases supply independent snapshots. Matching logical identities cannot distinguish an unmanaged clone with identical metadata or establish data convergence. This check never redeems an invitation, changes membership or lifts isolation.

@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- [Replication checks](docs/en/README.md) now detect built-in PostgreSQL subscriptions on registered tables. Sync pauses for the affected database and the monitor reports `native-replication`.
+
 - The [managed upgrade rehearsal](docs/en/UPGRADE.md) now accepts v0.8.0 and v0.9.0 packages, checks all six directions by member ID and verifies that rollback preserves an update, delete and insert in one transaction.
 
 - [Duplicate delivery](docs/acceptance/replay.md) now rechecks the stored transaction and local receipt. A damaged body, missing receipt or change in event order rolls back the receive transaction.
