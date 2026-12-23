@@ -21,11 +21,13 @@ jobs:
           bash -n tests/membership.sh
           bash -n tests/membership-clone.sh
           bash -n tests/native.sh
+          bash -n tests/storage.sh
           bash -n tests/network.sh
           bash -n tests/replay.sh
           bash -n tests/alerting.sh
           bash -n scripts/verify-package.sh
           python3 -B tests/network-checks.py
       - run: make test integration
+      - run: make storage-test
       - run: make package
       - run: bash tests/package.sh

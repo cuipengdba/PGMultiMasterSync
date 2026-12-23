@@ -50,6 +50,12 @@ When both sides lack a packet and its archive is absent, the v0.8.0 preview can 
 
 The writer must have its applied receipt and all original events. The original transaction number, batch, event order, parent clocks and row images are preserved. The code checks up to eight recent positive schema revisions, revision zero and the earlier encoding without a revision field. Only a complete match to the original digest is accepted. This path cannot reconstruct decisions. Preserve the databases and archives when no encoding matches or the source evidence is gone. [Test results](../acceptance/outbox-recovery.md) cover a missing transaction and later schema changes.
 
+## When the capture table or receiver WAL volume fills
+
+Archive free space covers only the controller volume. Monitor the source outbox tablespace and receiver WAL separately. Restore capacity and bring PostgreSQL back online before retrying. Preserve WAL, archives and receipts.
+
+Run `make storage-test` to reproduce [T11 in an isolated container](../acceptance/pressure.md). A full outbox tablespace rolled back the source insert. The same key succeeded after space was released. A full receiver WAL volume then caused a PostgreSQL panic during delivery. After restart, only the earlier transaction and receipt were visible. A second interruption during replay occurred just before commit. Retrying delivered the update, deletion and 2 MiB insert together. The next round was idle in both directions. Both databases agreed on two rows, three versions including a tombstone, two packets and two receipts. Offline checksum checks passed. Independent guest storage pressure and a power cut during recovery remain pending.
+
 ## Upgrade from v0.4.0
 
 Test on isolated copies. Pause writers and finish synchronization with the old binary. Check membership, data, row versions and transaction digests across all nodes with no unresolved transactions. If history is already incomplete, pause joins and decisions and preserve all copies. An upgrade cannot reconstruct missing receipts.

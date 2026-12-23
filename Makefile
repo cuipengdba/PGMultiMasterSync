@@ -31,6 +31,18 @@ integration:
 	  --mount "type=bind,source=$(CURDIR)/tests,target=/tests,readonly" \
 	  --entrypoint bash $(PG_IMAGE) -ec 'exec timeout 540s bash /tests/backup.sh'
 
+.PHONY: storage-test
+storage-test:
+	mkdir -p bin
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms-linux-amd64 ./cmd/pgmms
+	docker run --rm --platform linux/amd64 --network none --user postgres --shm-size=128m \
+	  --tmpfs /tmp:rw,exec,size=950m,mode=1777 \
+	  --tmpfs /events:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
+	  --tmpfs /wal:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
+	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-linux-amd64,target=/opt/pgmms,readonly" \
+	  --mount "type=bind,source=$(CURDIR)/tests,target=/tests,readonly" \
+	  --entrypoint bash $(PG_IMAGE) -ec 'exec timeout 440s bash /tests/storage.sh'
+
 .PHONY: reconnect-test
 reconnect-test:
 	mkdir -p bin

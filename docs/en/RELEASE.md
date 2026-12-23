@@ -16,7 +16,7 @@ The records below come from different development builds. Use containers for reg
 | T08 Duplicates and ordering | [Late duplicate replay](../acceptance/replay.md), [dependency order](../acceptance/conflicts.md) | Interrupt acknowledgments after receiver commit on separate guests. Redeliver and compare versions, receipts and queues |
 | T09 Concurrent updates | [Conflict tests](../acceptance/conflicts.md) | Check external value digest and numeric changes. Hold dependent updates until predecessors arrive |
 | T10 Combined outage | [Three faults](../acceptance/compound.md), [unattended recovery](../acceptance/daemon.md) | Check maintenance evidence, old-schema writes and actual WAL loss. Require unattended delivery and switchover |
-| T11 Disk and power loss | [Container pressure](../acceptance/pressure.md), [guest power cut](../acceptance/power.md) | Use a dedicated test volume for space protection and archive failure. Cut power during recovery. Recheck commits and original packets after restart |
+| T11 Disk and power loss | [Archive, outbox and WAL pressure in a container](../acceptance/pressure.md), [guest power cut](../acceptance/power.md) | Use a dedicated test volume for space protection and archive failure. Cut power during recovery. Recheck commits and original packets after restart |
 | T12 Dual writes | [Native replay, cutover and catch-up in a container](../acceptance/native.md) | Enable real bidirectional replay across guests. Reject registration until the conflict is removed |
 
 ## Release evidence

@@ -16,7 +16,7 @@
 | T08 重复、乱序与回执中断 | [回执中断与旧包](acceptance/replay.md)、[三机依赖乱序](acceptance/conflicts.md) | 三机在接收提交后中断回执，反复投递并核对行版本、回执和等待队列 |
 | T09 并发修改 | [三机冲突](acceptance/conflicts.md) | 核对外置字段摘要与数值，先到的依赖更新等待前置版本 |
 | T10 三种故障叠加 | [三机复合故障](acceptance/compound.md)、[自动续跑](acceptance/daemon.md) | 核对维护证据、旧结构写入、实际 WAL 丢失、无干预补传及切换 |
-| T11 磁盘与断电 | [容器容量与崩溃](acceptance/pressure.md)、[虚拟机断电](acceptance/power.md) | 在独立实验卷上验证空间保护、归档不可写及恢复中再次断电，重启后核查已提交事务和原包 |
+| T11 磁盘与断电 | [容器归档压力、事件表和 WAL 写满](acceptance/pressure.md)、[虚拟机断电](acceptance/power.md) | 在独立实验卷上验证空间保护、归档不可写及恢复中再次断电，重启后核查已提交事务和原包 |
 | T12 双写保护 | [容器原生回放、切换与补传](acceptance/native.md) | 在不同虚拟机启用真实双向回放，验证拒绝接管，解除后才允许登记 |
 
 ## 发布记录应包含什么
