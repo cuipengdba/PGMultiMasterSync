@@ -86,6 +86,8 @@ The [three-VM record](../acceptance/membership.md) includes two failed startup a
 
 In the v0.9.0 preview build, `pgmms status` returns a nonzero exit code with `no_direct_pgactive=false` if pgactive was installed in a registered business database. The check applies to that database, including extensions that have not joined a group yet. Keep native replay separate from the new application path. See the [two-way native replay test](../acceptance/native.md) and the [unattended recovery test](../acceptance/daemon.md).
 
+The T12 container test now also removes the native group after both databases agree. Registration stays blocked while the local extension is present. Once cleared, A supplies the snapshot to a fresh database on B. The original B database retains both rows. Installing pgactive again on the new B database blocks sync in either argument order. Removing it lets both pending writes through without re-enrollment. Each side ends with 4 matching versions, packets and receipts. The [script](../../tests/native.sh) dismantles its own disposable group. This test covers a single host. Cross-guest validation is pending.
+
 The v0.9.0 preview build adds [archive disk monitoring](ARCHIVE.md#archive-disk-monitoring-and-protection). The [three-VM report](../acceptance/compound.md) covers old-schema writes, loss of relay WAL and automatic removal during maintenance. After a readiness timeout the same controller was invoked again with all three existing relay identities. The later unattended exercise injects a failure while the third replacement instance is being initialized.
 
 The [v0.8.0 release checks](../acceptance/v0.8.0.md) include both CI builds, the three-VM exercise and a replay using the anonymously downloaded Linux package.

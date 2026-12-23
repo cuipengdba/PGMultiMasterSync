@@ -105,7 +105,7 @@ make native-test
 ```
 
 - [常驻恢复](../../docs/acceptance/daemon.md)在旧结构写入和传输槽丢失后启动一次 `managed.sh run`，让新组第三个实例第一次初始化失败。检查同一个控制器能否自动续跑、保留前两个实例、恢复六向并正常停止。
-- [原生回放检查](../../docs/acceptance/native.md)先让两个业务库用 pgactive 相互复制，再确认 `doctor` 和 `init` 都拒绝叠加写入。业务库注册后再安装 pgactive 时，开发版 `status` 也会返回非零。应保留原路径并安排受控切换，不能在业务库上直接叠加新路径。
+- [原生回放检查](../../docs/acceptance/native.md)先让两个业务库用 pgactive 相互复制，再确认 `doctor` 和 `init` 都拒绝叠加写入。业务库注册后再安装 pgactive 时，开发版 `status` 也会返回非零。测试在一次性实例中停写并核对原表，拆除原生组及扩展后，使用 A 和 B 上的新空库恢复双向同步。旧 B 库保留。重装扩展会阻止同步，移除后可继续补传。切勿直接在业务环境执行拆组测试。
 
 ## 可选的 pgactive 断线补丁
 
