@@ -51,25 +51,33 @@ func ReadMonitorSample(ctx context.Context, database string) (MonitorSample, err
 	if !ok || !bytes.HasPrefix(body, []byte("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;")) {
 		return MonitorSample{}, errors.New("unexpected status transaction")
 	}
+	data, err := queryMonitor(ctx, database, io.MultiReader(bytes.NewReader(body), bytes.NewReader(monitorSQL)))
+	if err != nil {
+		return MonitorSample{}, err
+	}
+	return decodeMonitor(data)
+}
+
+func queryMonitor(ctx context.Context, database string, input io.Reader) ([]byte, error) {
 	if strings.HasPrefix(database, "@") {
 		database = "service=" + database[1:]
 	}
 	cmd := exec.CommandContext(ctx, "psql", "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", database, "-f", "-")
-	cmd.Stdin = io.MultiReader(bytes.NewReader(body), bytes.NewReader(monitorSQL))
+	cmd.Stdin = input
 	// Discard psql diagnostics even on SQL errors. They may include row data.
 	cmd.Stderr = io.Discard
 	data, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
-			return MonitorSample{}, ctx.Err()
+			return nil, ctx.Err()
 		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 2 {
-			return MonitorSample{}, errConnection
+			return nil, errConnection
 		}
-		return MonitorSample{}, errors.New("monitor query failed")
+		return nil, errors.New("monitor query failed")
 	}
-	return decodeMonitor(data)
+	return data, nil
 }
 
 func decodeMonitor(data []byte) (MonitorSample, error) {
@@ -83,7 +91,7 @@ func decodeMonitor(data []byte) (MonitorSample, error) {
 		return MonitorSample{}, errors.New("invalid monitoring response")
 	}
 	for _, span := range sample.Spans {
-		if span.Count < 1 || len(span.Digest) != 64 {
+		if span.Count < 1 || !validDigest(span.Digest) {
 			return MonitorSample{}, errors.New("invalid packet inventory")
 		}
 	}

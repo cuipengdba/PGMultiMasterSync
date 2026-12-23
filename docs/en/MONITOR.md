@@ -31,7 +31,9 @@ Members are numbered from 1 in configuration order. Keep the order stable. The o
 - Review [migrations](MIGRATIONS.md) on a schema mismatch, schema hold or conversion hold. Inspect unresolved cases with `pgmms conflicts --db @a`.
 - Archive usage at 70%, 85% and 95% enters `warning`, `high` and `protected` respectively. All three raise alerts. Restore the mount or permissions for `unavailable`. Preserve the original files.
 
-Each database supplies one read-only repeatable-read snapshot. Independent sampling can briefly show lag or a receiver ahead of its source. At equal positions the monitor compares stored transaction digests. At unequal positions it reports the difference only. Full prefix, packet body and row checks remain separate. Monitor the worker process independently, especially when idle. A nonzero exit never authorizes a rebuild.
+Each database supplies one read-only repeatable-read snapshot. Independent sampling can briefly show lag or a receiver ahead of its source. The development build checks the stored digests of the batches shared by each source and receiver. When positions differ and both histories are nonempty, it makes one more read-only query per member holding a longer history. All comparisons on that member share the query and the original deadline. The monitor verifies the longer history up to the first snapshot, ignoring newer appends. A changed identity or history, a timeout, or a missing proof during this check leaves the direction `unknown` without a backlog count.
+
+For example, a restored C might reuse batch 2 and publish batch 3 while A still has the original batch 2. The monitor then reports `history-diverged` for C to A and omits the lag metric. See the [physical restore rehearsal](../acceptance/backup.md). Check actual packet bodies and business rows separately. Monitor the worker process independently, especially when idle. A nonzero exit never authorizes a rebuild.
 
 ## Optional one-minute polling
 

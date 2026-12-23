@@ -177,26 +177,32 @@ func (r *report) archive(path string) {
 
 type reader func(context.Context, string) (MonitorSample, error)
 
-func collect(ctx context.Context, peers []string, read reader) []observation {
-	out := make([]observation, len(peers))
-	jobs := make(chan int, len(peers))
-	for i := range peers {
+func parallel(count int, work func(int)) {
+	jobs := make(chan int, count)
+	for i := range count {
 		jobs <- i
 	}
 	close(jobs)
 	var wg sync.WaitGroup
-	for range min(4, len(peers)) {
+	for range min(4, count) {
 		wg.Go(func() {
 			for i := range jobs {
-				if err := ctx.Err(); err != nil {
-					out[i].err = err
-					continue
-				}
-				out[i].sample, out[i].err = read(ctx, peers[i])
+				work(i)
 			}
 		})
 	}
 	wg.Wait()
+}
+
+func collect(ctx context.Context, peers []string, read reader) []observation {
+	out := make([]observation, len(peers))
+	parallel(len(peers), func(i int) {
+		if err := ctx.Err(); err != nil {
+			out[i].err = err
+			return
+		}
+		out[i].sample, out[i].err = read(ctx, peers[i])
+	})
 	return out
 }
 
@@ -233,7 +239,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, read read
 	}
 	ctx, cancel := context.WithTimeout(ctx, *limit)
 	defer cancel()
-	result := evaluate(collect(ctx, names, read))
+	obs := collect(ctx, names, read)
+	result := evaluate(obs)
+	verifyPrefixes(ctx, names, obs, &result, readPrefixes)
 	if path, ok := os.LookupEnv("PGMMS_ARCHIVE"); ok {
 		result.archive(path)
 	}

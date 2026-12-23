@@ -13,6 +13,7 @@ test:
 
 integration:
 	mkdir -p bin
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms-monitor-linux-amd64 ./cmd/pgmms-monitor
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms-linux-amd64 ./cmd/pgmms
 	docker run --rm --platform linux/amd64 --network none --user postgres \
 	  --tmpfs /tmp:rw,exec,size=1800m,mode=1777 \
@@ -27,6 +28,7 @@ integration:
 	  --entrypoint bash $(PG_IMAGE) -ec 'exec timeout 480s bash /tests/power-rehearsal.sh'
 	docker run --rm --platform linux/amd64 --network none --user postgres \
 	  --tmpfs /tmp:rw,exec,size=1650m,mode=1777 \
+	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-monitor-linux-amd64,target=/opt/pgmms-monitor,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-linux-amd64,target=/opt/pgmms,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/tests,target=/tests,readonly" \
 	  --entrypoint bash $(PG_IMAGE) -ec 'exec timeout 540s bash /tests/backup.sh'

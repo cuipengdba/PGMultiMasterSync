@@ -71,6 +71,35 @@ PGMMS_PEERS=invalid collect 2>expected-error || rc=$?
 sha256sum -c --status saved.sha256
 echo 'PASS: collector replaces healthy samples on alert, preserves the last report on bad config'
 echo 'PASS: packaged monitor counts local commits and missing deliveries without sealing, writing or leaking endpoints'
+# The second batch shares a nonempty prefix with B. Fail only the
+# follow-up query, so both first snapshots remain usable and read-only.
+sql a "INSERT INTO secret_items VALUES(3,'private-row')"
+sql a 'SELECT pgmms.seal()' >/dev/null
+check 1
+grep -q '"source":1,"target":2,"state":"behind","missing_deliveries":1' report
+mkdir -m700 fail-prefix
+cat >fail-prefix/psql <<'SH'
+#!/usr/bin/env bash
+set -eu
+export PATH=${PATH#*:}
+input=$(mktemp)
+trap 'unlink "$input"' EXIT
+cat >"$input"
+if grep -Fq '\set cuts ' "$input"; then
+    echo 'private-row secret_a' >&2
+    exit 2
+fi
+psql "$@" <"$input"
+SH
+chmod 700 fail-prefix/psql
+PATH="$PWD/fail-prefix:$PATH" check 1
+grep -q '"source":1,"target":2,"state":"unknown"}' report
+grep -q '"source":2,"target":1,"state":"current","missing_deliveries":0' report
+[[ $(grep -o '"readable":true' report | wc -l) == 2 ]]
+[[ $(sql b 'SELECT count(*) FROM secret_items') == 2 ]]
+sync_pair
+check 0
+echo 'PASS: verified nonempty history, failed prefix check hid lag without losing the healthy direction'
 sql a "UPDATE secret_items SET note='one' WHERE id=1"
 sql b "UPDATE secret_items SET note='different' WHERE id=1"
 rc=0

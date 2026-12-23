@@ -74,19 +74,41 @@ reject(){
     done
     echo "PASS: $1 rejected twice ($2), no exchange with C"
 }
+# Compare diagnostics with the transfer guard using real physical restores.
+# The lab can opt in by providing the separately verified monitor binary.
+monitor_fork(){
+    [[ -n ${PGMMS_MONITOR:-} ]] || return 0
+    local stage=$1 expected=$2 rc=0 target line
+    PGOPTIONS='-c default_transaction_read_only=on' "$PGMMS_MONITOR" --peers @a,@b,@c \
+        --format prometheus >"$stage.prom" 2>"$stage.err" || rc=$?
+    [[ $rc == 1 && ! -s $stage.err ]]
+    for target in 1 2; do
+        line=$(grep "^pgmms_direction_state{source=\"3\",target=\"$target\"," "$stage.prom")
+        echo "$stage $line"
+        [[ $line == "pgmms_direction_state{source=\"3\",target=\"$target\",state=\"$expected\"} 1" ]]
+        if grep -q "^pgmms_missing_deliveries{source=\"3\",target=\"$target\"}" "$stage.prom"; then exit 1; fi
+        grep -qx "pgmms_direction_state{source=\"$target\",target=\"3\",state=\"behind\"} 1" "$stage.prom"
+    done
+}
 fork(){
     identity | cmp - before
     reject behind history-regressed
+    monitor_fork behind receiver-ahead
     # Fault injection on the disposable stale restore only. Reuse one
     # published sequence number, then run past the good peer's watermark.
     sql c 'INSERT INTO items VALUES(40,40)'
     sql c 'SELECT pgmms.seal()' >/dev/null
     [[ $(sql c 'SELECT next_batch FROM pgmms.mesh') == 3 ]]
     reject equal history-diverged
+    monitor_fork equal history-diverged
     sql c 'INSERT INTO items VALUES(50,50)'
     sql c 'SELECT pgmms.seal()' >/dev/null
     sql a 'INSERT INTO items VALUES(8,8)'
     reject longer history-diverged
+    monitor_fork longer history-diverged
+    if [[ -n ${PGMMS_MONITOR:-} ]]; then
+        echo 'PASS: monitor distinguished a stale sender, equal and longer forks from real delivery lag'
+    fi
     [[ $(sql b 'SELECT count(*) FROM items WHERE id=8') == 1 ]]
     echo 'PASS: healthy pair continues during fork'
 }
@@ -130,7 +152,7 @@ tests=$(cd "$(dirname "$0")" && pwd)
 dir=$(mktemp -d /tmp/backup.XXXXXXXX)
 cd "$dir"
 export PATH=/usr/lib/postgresql/18/bin:$PATH PGSERVICEFILE="$dir/services" PGHOST="$dir" PGMMS=/opt/pgmms
-export PGUSER=postgres PGCONNECT_TIMEOUT=3 CASE_DATABASE=pgmms_backup_ci
+export PGUSER=postgres PGCONNECT_TIMEOUT=3 CASE_DATABASE=pgmms_backup_ci PGMMS_MONITOR=/opt/pgmms-monitor
 storage(){ bash "$tests/backup-store.sh" "$1"; }
 cleanup(){
     rc=$?
