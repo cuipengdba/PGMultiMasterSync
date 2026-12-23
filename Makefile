@@ -17,7 +17,8 @@ integration:
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms-linux-amd64 ./cmd/pgmms
 	docker run --rm --platform linux/amd64 --network none --user postgres \
 	  --tmpfs /tmp:rw,exec,size=1800m,mode=1777 \
-	  --tmpfs /pressure:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
+	  --tmpfs /pressure:rw,noexec,nosuid,nodev,size=16m,nr_inodes=100,mode=1777 \
+	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-monitor-linux-amd64,target=/opt/pgmms-monitor,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-linux-amd64,target=/opt/pgmms,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/tests,target=/tests,readonly" \
 	  --entrypoint bash $(PG_IMAGE) -ec 'bash /tests/integration.sh && bash /tests/join.sh && bash /tests/mesh.sh && bash /tests/replay.sh && bash /tests/conflicts.sh && bash /tests/archive.sh && bash /tests/rebuild.sh && bash /tests/baseline.sh && bash /tests/repair.sh && bash /tests/migrations.sh && bash /tests/isolation.sh && bash /tests/shadow.sh && bash /tests/pressure.sh'
@@ -62,6 +63,7 @@ alert-test:
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/alert-receiver ./tests/alert-receiver.go
 	docker run --rm --platform linux/amd64 --network none --user postgres --read-only \
 	  --cpus=2 --memory=1g --pids-limit=192 --tmpfs /tmp:rw,exec,size=650m,mode=1777 \
+	  --tmpfs /inodes:rw,noexec,nosuid,nodev,size=16m,nr_inodes=100,mode=1777 \
 	  --mount "type=bind,source=$(abspath $(PGMMS_PACKAGE)),target=/input/package.tgz,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/tests/alerting.sh,target=/input/alerting.sh,readonly" \
 	  --mount "type=bind,source=$(CURDIR)/bin/alert-receiver,target=/tools/alert-receiver,readonly" \

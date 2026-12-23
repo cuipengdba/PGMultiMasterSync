@@ -4,7 +4,7 @@ set -Eeuo pipefail
 trap 'echo "archive pressure failed line=$LINENO caller=${BASH_LINENO[0]:-main}" >&2' ERR
 umask 077
 [[ $# == 0 && -f /.dockerenv && $(id -un) == postgres && $(ls /sys/class/net) == lo ]]
-[[ $(stat -fc '%T %S %b' /pressure) == 'tmpfs 4096 4096' && ! -e /pressure/case ]]
+[[ $(stat -fc '%T %S %b %c' /pressure) == 'tmpfs 4096 4096 100' && ! -e /pressure/case ]]
 mkdir -m700 /pressure/case
 root=$(mktemp -d /tmp/pressure.XXXXXXXX)
 cd "$root"
@@ -119,3 +119,68 @@ for n in a b; do
        AND (SELECT count(*)=4 FROM pgmms.receipts) FROM items") == t ]]
 done
 echo 'PASS: killed worker, PostgreSQL crash recovery and atomic replay of the interrupted two-row transaction'
+
+# A small, bounded inode pool on the same disposable mount. Empty files
+# consume inodes without bringing block usage anywhere near the limit.
+pad=/pressure/case/pad
+mkdir -m700 "$pad"
+sha256sum "$PGMMS_ARCHIVE"/* >original.sha
+[[ $(wc -l <original.sha) == 5 ]]
+inode_level(){
+    local free=$1 state=$2 code=$3 rc=0 i
+    for ((i=$(stat -fc %d "$pad"); i>free; i--)); do : >"$pad/$i"; done
+    [[ $(stat -fc %d "$pad") == "$free" ]]
+    level "$state" "$code"
+    [[ $(psql -XqAtw -v ON_ERROR_STOP=1 -d a -v report="$(<space.json)" -v free="$free" <<'SQL'
+SELECT :'report'::jsonb @> jsonb_build_object('used_percent',0,'inodes',
+    jsonb_build_object('total',100,'available',:'free'::int,'used_percent',100-:'free'::int));
+SQL
+) == t ]]
+    /opt/pgmms-monitor --peers @a,@b --format prometheus >metrics || rc=$?
+    [[ $rc == 1 ]]
+    grep -Fxq "pgmms_archive_state{state=\"$state\"} 1" metrics
+    grep -Fxq "pgmms_archive_available_inodes $free" metrics
+    grep -Fxq "pgmms_archive_inode_used_percent $((100-free))" metrics
+    grep -Fxq 'pgmms_archive_used_percent 0' metrics
+}
+inode_level 30 warning 0
+inode_level 15 high 0
+inode_level 6 high 0
+rc=0
+./pgmms baseline --peers @a,@b >blocked.json 2>blocked.err || rc=$?
+[[ $rc == 1 ]]
+grep -Fq 'archive space low' blocked.err
+sql a "BEGIN; UPDATE items SET note='changed' WHERE id=1; DELETE FROM items WHERE id=2;
+       INSERT INTO items VALUES(6,'private-marker-6'); COMMIT"
+retry archive-space
+[[ $(stat -fc %d "$pad") == 6 ]]
+echo 'PASS T11: projected 95% inode use blocked both a baseline and a packet at 94%'
+inode_level 5 protected 1
+inode_level 0 protected 1
+if LC_ALL=C touch "$pad/probe" 2>full.err; then exit 1; fi
+grep -Fq 'No space left on device' full.err
+retry archive-space
+[[ $(sql b "SELECT array_agg(id ORDER BY id)=ARRAY[1,2,3,4,5] AND bool_and(note='private-marker-'||id::text) FROM items") == t ]]
+[[ $(find "$PGMMS_ARCHIVE" -type f |wc -l) == 5 ]]
+./pgmms archive --db @b |grep -q '"verified":4'
+sha256sum -c --status original.sha
+echo 'PASS T11: real inode exhaustion with free blocks, monitor protected and existing history readable'
+
+rm -- "$pad"/[0-9]*
+level ok 0
+run
+run
+[[ $(grep -o '"transactions":0' report.json |wc -l) == 2 ]]
+for n in a b; do
+    [[ $(sql "$n" "SELECT array_agg(id ORDER BY id)=ARRAY[1,3,4,5,6]
+        AND bool_and(note=CASE WHEN id=1 THEN 'changed' ELSE 'private-marker-'||id::text END)
+        AND (SELECT count(*)=5 AND bool_and(state='applied') FROM pgmms.packets)
+        AND (SELECT count(*)=5 AND sum(cardinality(event_ids))=8 FROM pgmms.receipts)
+        AND (SELECT count(*)=1 AND bool_and(row_key=jsonb_build_object('id',2)) FROM pgmms.versions WHERE deleted)
+        AND pgmms.receipts_match() FROM items") == t ]]
+done
+./pgmms baseline --peers @a,@b |grep -q '"ok":true'
+[[ $(find "$PGMMS_ARCHIVE" -type f |wc -l) == 7 ]]
+sha256sum -c --status original.sha
+/opt/pgmms-monitor --peers @a,@b >/dev/null
+echo 'PASS T11: inode recovery preserved history and replayed update, delete and insert once'

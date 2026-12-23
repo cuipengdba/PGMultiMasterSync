@@ -13,17 +13,20 @@ func ownedByController(info os.FileInfo) bool {
 
 // Query the same open directory as the object writer, even if its original
 // path was renamed or a volume was mounted over it.
-func (s *packetStore) capacity() (uint64, uint64, uint64, error) {
+func (s *packetStore) capacity() (archiveCapacity, error) {
 	f, err := s.Open(".")
 	if err != nil {
-		return 0, 0, 0, errArchive
+		return archiveCapacity{}, errArchive
 	}
 	defer f.Close()
 	var fs syscall.Statfs_t
 	if syscall.Fstatfs(int(f.Fd()), &fs) != nil || fs.Frsize <= 0 {
-		return 0, 0, 0, errArchive
+		return archiveCapacity{}, errArchive
 	}
-	return fs.Blocks, fs.Bavail, uint64(fs.Frsize), nil
+	return archiveCapacity{
+		blocks: fs.Blocks, available: fs.Bavail, unit: uint64(fs.Frsize),
+		inodes: fs.Files, freeInodes: fs.Ffree,
+	}, nil
 }
 
 func archiveWriteError(err error) error {

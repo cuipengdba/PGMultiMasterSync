@@ -6,7 +6,7 @@ The lab uses Linux amd64, PostgreSQL 18.7 and three Ubuntu 24.04 VMs sharing one
 
 - [Managed partition](../acceptance/managed-network.md) lasted about 25 seconds. The two pairs involving C delivered 45 transactions in 4.856 seconds of combined pair time. From the first successful probe to verified idle took 25 seconds.
 - [Early VM tests](../acceptance/managed-t01.md) used two vCPUs and 2304 MiB per guest. The [16-client reconnect test](../acceptance/reconnect.md) used a three-CPU, 1536 MiB container. The concurrency figure counts clients, not writers.
-- [Archive pressure tests](../acceptance/pressure.md) measured 75%, 87% and 95% usage on a 16 MiB temporary filesystem. At 95% new archive writes stopped and existing history survived.
+- [Archive pressure tests](../acceptance/pressure.md) measured 75%, 87% and 95% usage on a 16 MiB temporary filesystem. At 95% new archive writes stopped and existing history survived. The development build also checks inode availability. Budget one inode per new packet or baseline.
 
 These observations do not establish production limits, sustained throughput or recovery objectives.
 

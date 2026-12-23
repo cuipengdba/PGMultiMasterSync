@@ -30,8 +30,11 @@ func (n notification) kind() string {
 	}
 	switch a.Labels["alertname"] {
 	case "PGMMSArchiveUnavailable":
-		if a.Labels["state"] == "unavailable" {
+		switch a.Labels["state"] {
+		case "unavailable":
 			return "archive"
+		case "protected":
+			return "protected"
 		}
 	case "PGMMSSampleUnavailable":
 		return "sample"

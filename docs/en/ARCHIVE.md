@@ -10,7 +10,9 @@ In the v0.9.0 preview build, run `pgmms archive --space` as the controller accou
 
 The levels are `ok` below 70%, `warning` from 70%, `high` from 85%, and `protected` from 95%. Protected status exits 1. Lower levels exit 0. A failed query exits nonzero without a valid report. Percentages reflect blocks available to an unprivileged user and round down. Allocate more space before the protected level. Monitor database and WAL volumes separately.
 
-The controller refuses to create a packet or baseline that would reach 95% utilization. Quotas or concurrent writers can also cause an actual write to fail. Existing files remain readable and local writes continue to log in the business database. Keep the archive enabled and preserve every required copy. Once space is available, the service retries automatically. Rerun a one-shot job with its original arguments.
+The development build also checks inodes. When the filesystem reports an inode pool, the JSON includes `inodes.total`, `inodes.available` and `inodes.used_percent`. The top-level `used_percent` still measures blocks. The higher percentage determines `level`. Without an inode total, the object is omitted and only blocks are checked.
+
+Each new packet or baseline needs one new file. The controller estimates whole blocks and one inode before creation. It refuses the write if either resource would reach 95%. With six free inodes out of 100, for example, `archive --space` reports `high` and the next file would cross the protection threshold. Quotas or concurrent writers can also cause an actual write to fail. Existing files remain readable and local writes continue to log in the business database. Keep the archive enabled and preserve every required copy. Once space is available, the service retries automatically. Rerun a one-shot job with its original arguments.
 
 ## Setup
 
@@ -65,7 +67,7 @@ Stop old workers and back up every database. Repeat `init` on each database with
 ## Diagnostics and limits
 
 - `receipts_installed: false` means the local receipt migration needs attention. `history_ok` and `missing_packets` check local metadata. They do not read the archive or certify other databases.
-- For `archive-space`, check free space and quota on the archive mount. Keep existing history and retry after adding capacity.
+- For `archive-space`, check blocks and inodes with `df -h -- "$PGMMS_ARCHIVE"` and `df -i -- "$PGMMS_ARCHIVE"`, then check the quota. Keep existing history and retry after adding capacity.
 - For `archive-unavailable`, check mounting, permissions, space, integrity and recovery limits. Preserve damaged files. Restore the original archive before retrying.
 - For `history-gap`, preserve all databases and archives. Without reliable evidence, keep joins, decisions and pruning paused for affected members.
 

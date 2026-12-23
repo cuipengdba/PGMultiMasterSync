@@ -5,52 +5,78 @@ import (
 	"math/bits"
 )
 
-var errArchiveSpace = errors.New("archive space low or quota exceeded; keep existing history and retry after freeing space")
+var errArchiveSpace = errors.New("archive space low or quota exceeded, check free blocks and inodes and preserve existing history")
 
 // ArchiveSpace is about the controller's archive mount only. Do not expose
 // its path, node names, row contents or connection settings in monitoring.
 type ArchiveSpace struct {
-	Level          string `json:"level"`
-	UsedPercent    uint64 `json:"used_percent"`
-	AvailableBytes uint64 `json:"available_bytes"`
-	TotalBytes     uint64 `json:"total_bytes"`
+	Level          string         `json:"level"`
+	UsedPercent    uint64         `json:"used_percent"`
+	AvailableBytes uint64         `json:"available_bytes"`
+	TotalBytes     uint64         `json:"total_bytes"`
+	Inodes         *ArchiveInodes `json:"inodes,omitempty"`
 }
 
-func spaceReport(blocks, available, unit uint64) (ArchiveSpace, error) {
-	hi, total := bits.Mul64(blocks, unit)
-	if hi != 0 || total == 0 || available > blocks {
+// ArchiveInodes is omitted on filesystems without a reported inode pool.
+type ArchiveInodes struct {
+	Total       uint64 `json:"total"`
+	Available   uint64 `json:"available"`
+	UsedPercent uint64 `json:"used_percent"`
+}
+
+type archiveCapacity struct {
+	blocks, available, unit uint64
+	inodes, freeInodes      uint64
+}
+
+func usedPercent(total, free uint64) uint64 {
+	high, low := bits.Mul64(total-free, 100)
+	used, _ := bits.Div64(high, low, total)
+	return used
+}
+
+func (c archiveCapacity) report(incoming uint64) (ArchiveSpace, error) {
+	hi, total := bits.Mul64(c.blocks, c.unit)
+	if hi != 0 || total == 0 || c.available > c.blocks || (c.inodes != 0 && c.freeInodes > c.inodes) {
 		return ArchiveSpace{}, errArchive
 	}
-	high, low := bits.Mul64(blocks-available, 100)
-	used, _ := bits.Div64(high, low, blocks)
-	level := "ok"
+	report := ArchiveSpace{
+		Level: "ok", UsedPercent: usedPercent(c.blocks, c.available),
+		AvailableBytes: c.available * c.unit, TotalBytes: total,
+	}
+	used := report.UsedPercent
+	if c.inodes != 0 {
+		report.Inodes = &ArchiveInodes{Total: c.inodes, Available: c.freeInodes, UsedPercent: usedPercent(c.inodes, c.freeInodes)}
+		used = max(used, report.Inodes.UsedPercent)
+	}
 	switch {
 	case used >= 95:
-		level = "protected"
+		report.Level = "protected"
 	case used >= 85:
-		level = "high"
+		report.Level = "high"
 	case used >= 70:
-		level = "warning"
+		report.Level = "warning"
 	}
-	return ArchiveSpace{level, used, available * unit, total}, nil
-}
 
-// Exclude blocks reserved for privileged users. Check projected usage before
-// creating any staging file. Races and filesystem quotas can still reject I/O.
-func (s *packetStore) space(incoming uint64) (ArchiveSpace, error) {
-	blocks, available, unit, err := s.capacity()
-	if err != nil || unit == 0 {
-		return ArchiveSpace{}, errArchive
-	}
-	report, err := spaceReport(blocks, available, unit)
-	if err != nil || incoming == 0 {
-		return report, err
-	}
-	need := 1 + (incoming-1)/unit
-	if need > available || available-need <= blocks/20 {
-		return report, errArchiveSpace
+	// Each new packet or baseline needs one inode and whole blocks. The
+	// staging and final names refer to the same file. Quotas, metadata costs
+	// and concurrent writers can still cause ENOSPC or EDQUOT during I/O.
+	if incoming != 0 {
+		need := 1 + (incoming-1)/c.unit
+		if need > c.available || c.available-need <= c.blocks/20 ||
+			(c.inodes != 0 && c.freeInodes <= 1+c.inodes/20) {
+			return report, errArchiveSpace
+		}
 	}
 	return report, nil
+}
+
+func (s *packetStore) space(incoming uint64) (ArchiveSpace, error) {
+	c, err := s.capacity()
+	if err != nil {
+		return ArchiveSpace{}, err
+	}
+	return c.report(incoming)
 }
 
 // CheckArchiveSpace reads the private archive volume without creating files

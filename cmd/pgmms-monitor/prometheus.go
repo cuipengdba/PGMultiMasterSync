@@ -75,6 +75,12 @@ func (r report) prometheus() string {
 		fmt.Fprintf(&buf, "pgmms_archive_available_bytes %d\n", s.AvailableBytes)
 		gauge("archive_used_percent", "Percent of the archive filesystem unavailable for new data.")
 		fmt.Fprintf(&buf, "pgmms_archive_used_percent %d\n", s.UsedPercent)
+		if i := s.Inodes; i != nil {
+			gauge("archive_available_inodes", "Available inodes on the archive filesystem.")
+			fmt.Fprintf(&buf, "pgmms_archive_available_inodes %d\n", i.Available)
+			gauge("archive_inode_used_percent", "Percent of archive filesystem inodes in use.")
+			fmt.Fprintf(&buf, "pgmms_archive_inode_used_percent %d\n", i.UsedPercent)
+		}
 	}
 	return buf.String()
 }

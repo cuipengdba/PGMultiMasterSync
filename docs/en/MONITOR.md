@@ -31,6 +31,7 @@ Members are numbered from 1 in configuration order. Keep the order stable. The o
 - `missing_deliveries` counts sealed batches missing at each target. Check `waiting` and `conflicts` separately for received but unapplied packets.
 - For `history-gap` or `history-diverged`, preserve both histories. Review [receipt recovery](RECOVERY.md) and [stale restores](BACKUP.md). For `receiver-ahead` or `identity-mismatch`, resample and check endpoints, group, founder, owner and generation.
 - Review [migrations](MIGRATIONS.md) on a schema mismatch, schema hold or conversion hold. Inspect unresolved cases with `pgmms conflicts --db @a`.
+- The development build uses the higher of block and inode usage for `archive_state`. When the filesystem reports an inode total, `pgmms_archive_available_inodes` and `pgmms_archive_inode_used_percent` show file capacity. `pgmms_archive_used_percent` still measures blocks.
 - Archive usage at 70%, 85% and 95% enters `warning`, `high` and `protected` respectively. All three raise alerts. Restore the mount or permissions for `unavailable`. Preserve the original files.
 
 Each database supplies one read-only repeatable-read snapshot. Independent sampling can briefly show lag or a receiver ahead of its source. The development build checks the stored digests of the batches shared by each source and receiver. When positions differ and both histories are nonempty, it makes one more read-only query per member holding a longer history. All comparisons on that member share the query and the original deadline. The monitor verifies the longer history up to the first snapshot, ignoring newer appends. A changed identity or history, a timeout, or a missing proof during this check leaves the direction `unknown` without a backlog count.
@@ -54,7 +55,7 @@ The collector validates a temporary file before atomically replacing `pgmms.prom
 
 ## Test alert delivery and recovery locally
 
-From a source checkout on Linux amd64, use Go, Docker, a verified package and a directory containing trusted Linux amd64 executables named `prometheus`, `promtool`, `node_exporter` and `alertmanager`. The container's `postgres` user needs read access to the package and permission to execute the tools.
+From a source checkout on Linux amd64, use Go, Docker, a verified package built from the same revision and a directory containing trusted Linux amd64 executables named `prometheus`, `promtool`, `node_exporter` and `alertmanager`. The container's `postgres` user needs read access to the package and permission to execute the tools.
 
 ```bash
 make alert-test PGMMS_PACKAGE=/path/to/package.tar.gz ALERT_TOOLS=/path/to/tools
@@ -62,6 +63,8 @@ make alert-test PGMMS_PACKAGE=/path/to/package.tar.gz ALERT_TOOLS=/path/to/tools
 
 The test creates two PostgreSQL 18 databases in a disposable container with external networking disabled. It uses the binaries, collector and rules from the package. After Prometheus reads a healthy sample, the test moves an empty archive directory aside. The collector must exit 1 and publish the failed sample. The test waits for a local webhook to receive `PGMMSArchiveUnavailable`, restores the directory and checks for a healthy sample and a resolution with the same fingerprint.
 
-The second case removes the metrics file while node_exporter is running. The target still reports `up=1`. The test waits for the two-minute interval in the packaged rule, checks for `PGMMSSampleUnavailable`, collects a fresh sample and verifies the resolution. All listeners use loopback. No one is paged. Check timers, access permissions and notification routing separately in your deployment.
+The development test also fills a separate inode pool while block usage stays at 0%. At 95% inode usage it expects a distinct `protected` alert. Releasing the placeholder files must resolve the same fingerprint.
+
+The final case removes the metrics file while node_exporter is running. The target still reports `up=1`. The test waits for the two-minute interval in the packaged rule, checks for `PGMMSSampleUnavailable`, collects a fresh sample and verifies the resolution. All listeners use loopback. No one is paged. Check timers, access permissions and notification routing separately in your deployment.
 
 Two runs passed on 2026-12-22 UTC using the [70c2220](https://github.com/cuipengdba/PGMultiMasterSync/commit/70c22203368d1af219f5976bd84acda979c09369) development package with PostgreSQL 18.7, node_exporter 1.12.1, Prometheus 3.13.5 and Alertmanager 0.35.1. In both runs the missing-sample notification arrived about 123 seconds after file removal. The test groups notifications by alert name, job and instance and expects one alert per message. With resolution notifications disabled, the test timed out and exited 1 as expected even though the metrics returned to normal.

@@ -38,6 +38,8 @@ pgmms-monitor --format prometheus
 | `conflicts`、`waiting` | 使用 `pgmms conflicts --db @a`。检查冲突、事务前置依赖和暂存原因 |
 | `archive_state` | 归档盘使用率达到 70%、85%、95% 分别为 `warning`、`high`、`protected`。目录缺失或权限错误为 `unavailable`。保存原件，优先恢复挂载或扩容 |
 
+开发版在归档盘上取块和 inode 两项使用率的较高值判断 `archive_state`。查看 `pgmms_archive_available_inodes` 和 `pgmms_archive_inode_used_percent` 区分文件数量限制与字节不足。文件系统未报告 inode 总数时不输出这两项。原有的 `pgmms_archive_used_percent` 仍表示块使用率。
+
 每端在自己的只读可重复读事务内采样。不同节点之间没有共同快照。写入时短暂积压或目标领先可能在下一轮消失。
 
 开发版按投递方向比较同一来源的事务摘要。若两端批次数不同且都有历史，巡检在历史较长的一端追加一次只读查询，核对双方共有的批次，并复查该端首次采样时的摘要。此后新增的批次不影响本次核对。同一节点的多项核对共用一次查询和原有超时预算。批次数相等或一端尚无历史时，无需追加查询。
@@ -61,7 +63,7 @@ sudo systemctl enable --now pgmms-monitor.timer
 
 ## 本地验证告警与恢复
 
-在 Linux amd64 源码目录执行。准备好 Go、Docker、已校验的安装包，以及目录中同名的四个 Linux amd64 可执行文件 `prometheus`、`promtool`、`node_exporter` 和 `alertmanager`。只使用可信的测试工具，确保容器中的 `postgres` 用户可以读取包并执行这些工具。
+在 Linux amd64 源码目录执行。准备好 Go、Docker、与当前源码版本一致且已校验的安装包，以及目录中同名的四个 Linux amd64 可执行文件 `prometheus`、`promtool`、`node_exporter` 和 `alertmanager`。只使用可信的测试工具，确保容器中的 `postgres` 用户可以读取包并执行这些工具。
 
 ```bash
 make alert-test PGMMS_PACKAGE=/path/to/package.tar.gz ALERT_TOOLS=/path/to/tools
@@ -69,6 +71,8 @@ make alert-test PGMMS_PACKAGE=/path/to/package.tar.gz ALERT_TOOLS=/path/to/tools
 
 测试在禁用外部网络的临时容器内创建两个 PostgreSQL 18 数据库，使用包内的程序、采集脚本和告警规则。先核对 Prometheus 成功抓取正常样本，再临时移走空归档目录。采集脚本应返回 1，并发布异常样本。收到 `PGMMSArchiveUnavailable` 通知后才还原目录。再次采集必须恢复正常，本地 webhook 要收到同一指纹的恢复通知。
 
-第二轮保留 node_exporter 进程，移走指标文件。这时抓取目标的 `up` 仍为 1。测试按包内规则等待两分钟，检查 `PGMMSSampleUnavailable` 是否送达，重新采集后核对恢复通知。两个场景都只用回环地址，不联系值班人员。生产环境还需单独核对定时器、访问权限和通知路由。
+开发版还会单独填充测试盘的 inode。块使用率为 0%、inode 使用率为 95% 时，本地 webhook 应收到状态为 `protected` 的归档告警。释放占位文件后应收到同一指纹的恢复通知。
+
+最后保留 node_exporter 进程，移走指标文件。这时抓取目标的 `up` 仍为 1。测试按包内规则等待两分钟，检查 `PGMMSSampleUnavailable` 是否送达，重新采集后核对恢复通知。这些场景都只用回环地址，不联系值班人员。生产环境还需单独核对定时器、访问权限和通知路由。
 
 2026-12-22 UTC 使用 [70c2220](https://github.com/cuipengdba/PGMultiMasterSync/commit/70c22203368d1af219f5976bd84acda979c09369) 开发包测试。PostgreSQL 18.7、node_exporter 1.12.1、Prometheus 3.13.5 和 Alertmanager 0.35.1 的两轮回归均通过。移走指标文件后，两轮均在约 123 秒后收到告警。测试按告警名、任务和实例分组，每条通知只核对一个告警。关闭恢复通知做对照时，即使正常指标已经恢复，测试仍按预期超时并返回 1。

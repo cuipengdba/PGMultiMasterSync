@@ -119,6 +119,30 @@ cmp webhook/archive.firing webhook/archive.resolved
 [[ ! -e webhook/sample.firing ]]
 echo 'PASS: restored archive resolved the same alert fingerprint'
 
+# Exercise the protected state separately from a missing mount. These empty
+# files use the inode budget while the archive still has all its blocks.
+[[ $(stat -fc '%T %S %b %c %d' /inodes) == 'tmpfs 4096 4096 100 99' ]]
+export PGMMS_ARCHIVE=/inodes/vault
+mkdir -m700 "$PGMMS_ARCHIVE" /inodes/pad
+for i in {1..92}; do : >"/inodes/pad/$i"; done
+rc=0
+collect || rc=$?
+[[ $rc == 1 ]]
+grep -Fxq 'pgmms_archive_available_inodes 5' metrics/pgmms.prom
+grep -Fxq 'pgmms_archive_inode_used_percent 95' metrics/pgmms.prom
+grep -Fxq 'pgmms_archive_used_percent 0' metrics/pgmms.prom
+await_check sample 0
+await_check test -s webhook/protected.firing
+[[ ! -e webhook/protected.resolved && ! -e webhook/sample.firing ]]
+if cmp -s webhook/archive.firing webhook/protected.firing; then exit 1; fi
+echo 'PASS T11: inode pressure alone triggered a distinct protected alert at the local webhook'
+rm -- /inodes/pad/[0-9]*
+collect
+await_check sample 1
+await_check test -s webhook/protected.resolved
+cmp webhook/protected.firing webhook/protected.resolved
+echo 'PASS T11: freeing the test inodes resolved the same protected alert'
+
 # A reachable exporter can still be missing every application metric.
 start_time=$SECONDS
 mv -T metrics/pgmms.prom saved.prom
