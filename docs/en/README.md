@@ -35,7 +35,7 @@ The v0.7.0 preview reports `layout_ok` for each table and the entire database. A
 
 ## Transport tests
 
-For an existing v0.8.0 group, see the [managed upgrade and rollback procedure](UPGRADE.md).
+For an existing v0.8.0 or v0.9.0 group, see the [managed upgrade and rollback procedure](UPGRADE.md).
 
 For the v0.9.0 preview package, see [monitoring and alerting](MONITOR.md) and [capacity planning](CAPACITY.md).
 

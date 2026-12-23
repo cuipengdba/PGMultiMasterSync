@@ -15,7 +15,7 @@
 
 在控制机上使用原有连接配置，运行 `pgmms-monitor --peers @a,@b,@c` 即可查看各方向积压、冲突和归档空间。归档检查需要设置 `PGMMS_ARCHIVE`。[巡检与告警](docs/MONITOR.md) · [三机断网实测](docs/acceptance/managed-network.md) · [容量估算](docs/CAPACITY.md)
 
-**已有 v0.8.0 托管组先看[升级和回退](docs/UPGRADE.md)。** 从 v0.7.0 升级需要先[逐库更新](docs/RECOVERY.md#从-v070-升级)。 健康时运行 `pgmms baseline --peers @a,@b,@c` 建立共同基线。在同一私有归档目录下，给同步服务设置 `PGMMS_BASELINE` 后，若原包、归档和来源事件均缺失，程序会尝试从行版本恢复可由原回执完整验证的事务。[配置与恢复边界](docs/RECOVERY.md) · [三台虚拟机实测](docs/acceptance/repair.md)
+**已有 v0.8.0 或 v0.9.0 托管组先看[升级和回退](docs/UPGRADE.md)。** 从 v0.7.0 升级需要先[逐库更新](docs/RECOVERY.md#从-v070-升级)。 健康时运行 `pgmms baseline --peers @a,@b,@c` 建立共同基线。在同一私有归档目录下，给同步服务设置 `PGMMS_BASELINE` 后，若原包、归档和来源事件均缺失，程序会尝试从行版本恢复可由原回执完整验证的事务。[配置与恢复边界](docs/RECOVERY.md) · [三台虚拟机实测](docs/acceptance/repair.md)
 
 建组节点用 `pgmms migrate --db @a 001-items.sql` 提交加列、改名和无损扩宽。离线成员回来后按版本追赶。缩窄、删列和非空约束只能[预演和撤回](docs/MIGRATIONS.md#预演不兼容变更)，不会直接删除或截断原值。
 

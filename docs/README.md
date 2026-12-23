@@ -8,7 +8,7 @@
 | 托管组连续运行验收 | [运行条件与证据核对](SOAK.md) |
 | 核对断网期间写入和重连后的投递路径 | [托管三机实测](acceptance/managed-network.md) · [直连三机实测](acceptance/network.md) |
 | 从物理备份恢复直连业务节点 | [还原步骤与分叉处理](BACKUP.md) · [三台虚拟机实测](acceptance/backup.md) |
-| 升级已有的 v0.8.0 托管组 | [升级和回退步骤](UPGRADE.md) · [三台虚拟机实测](acceptance/upgrade.md) |
+| 升级已有的 v0.8.0 或 v0.9.0 托管组 | [升级和回退步骤](UPGRADE.md) · [已验证的版本和环境](acceptance/upgrade.md) |
 | 检查常驻控制器与重复写入风险 | [自动续跑](acceptance/daemon.md) · [业务库原生回放预检](acceptance/native.md) |
 | 传输故障、空间告警与恢复 | [三台虚拟机组合故障](acceptance/compound.md) · [归档盘与崩溃演练](acceptance/pressure.md) · [整机断电与凭据轮换](acceptance/power.md) |
 | 双向同步、冲突与追赶 | [同步实验](SYNC.md) · [直传协议](protocol.md) |

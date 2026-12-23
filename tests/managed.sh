@@ -56,20 +56,27 @@ cd "$root"
 export PGMMS=${PGMMS:-/opt/pgmms}
 if [[ $scenario == upgrade ]]; then
     [[ $resume == false && -z ${PGMMS_BASELINE:-} ]]
-    package=${PGMMS_PREVIOUS_ARCHIVE:-/input/v080.tgz}
+    package=${PGMMS_PREVIOUS_ARCHIVE:-/input/previous.tgz}
     [[ $package == /* && -f $package && ! -L $package ]]
-    [[ $(sha256sum "$package" |cut -d' ' -f1) == e7fd78f5d3118bd843ee22fd4ce00d61c81491ae6d4ffc96c8c589a553295df9 ]]
-    prior=$root/v080
+    # Pin the exact bytes we unpack, independent of the input filename.
+    cp -- "$package" previous.tgz
+    checksum=$(sha256sum previous.tgz)
+    case ${checksum%% *} in
+        e7fd78f5d3118bd843ee22fd4ce00d61c81491ae6d4ffc96c8c589a553295df9) previous_version=0.8.0 ;;
+        dd3251e16d959bb2657a0e613b8e9f73fe2b4c29e45ac48345ba7cfe80c14ceb) previous_version=0.9.0 ;;
+        *) echo 'unknown previous release checksum' >&2; exit 1 ;;
+    esac
+    prior=$root/previous
     mkdir -m700 "$prior"
-    tar -xzf "$package" -C "$prior"
+    tar -xzf previous.tgz -C "$prior"
     candidate=$PGMMS
     candidate_version=$("$PGMMS" version)
     candidate_version=${candidate_version#pgmms }
     candidate_manager=$manager
     PGMMS=$prior/pgmms
     manager=$prior/deploy/pgactive/managed.sh
-    [[ $("$PGMMS" version) == 'pgmms 0.8.0' && $candidate_version != 0.8.0 ]]
-    echo "upgrading from 0.8.0 to $candidate_version"
+    [[ $("$PGMMS" version) == "pgmms $previous_version" && $candidate_version != "$previous_version" ]]
+    echo "upgrading from $previous_version to $candidate_version"
 fi
 if [[ -n ${PGMMS_BASELINE:-} ]]; then
     [[ $lab == false && $PGMMS_BASELINE == /tmp/v050 ]]

@@ -1,6 +1,8 @@
-# v0.8.0 托管组升级、回退和再次升级
+# 托管组升级、回退和再次升级
 
 [操作步骤](../UPGRADE.md) · [English](../en/UPGRADE.md) · [测试入口](../../tests/managed.sh) · [升级检查](../../tests/managed-upgrade.sh)
+
+## v0.8.0 到 v0.9 开发版
 
 2026-12-22，分别在无外部网络的 Linux 容器和三台隔离的 Ubuntu 24.04 虚拟机执行。业务库使用 PostgreSQL 18.7。三台虚拟机位于同一物理主机，三个业务实例有不同的系统标识。三个 pgactive 2.1.10 传输实例由 A 上的单个控制器管理，使用本地套接字。
 
@@ -27,20 +29,36 @@
 
 停止传输实例、撤回临时访问规则后，三个业务实例的本地查询均返回 16 行、15 个事务包，回执和账本检查通过。按主键排序的最终行摘要为 `0c70fae34161899d504fd728e3b024e68e9caab2e72843361c63d575d23b969c`。这次演练保留了原始数据目录和归档。它不能证明丢失数据目录后能从备份恢复，也未验证新旧格式不兼容时的降级。
 
+## 开发版从两个预览版升级
+
+2026-12-24（北京时间），在禁用外网的 Linux amd64 容器中分别用从 [v0.8.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.8.0) 和 [v0.9.0](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.9.0) 发布页下载的包创建托管组，再切换到 `1.0.0-dev`。每次都新建三个 PostgreSQL 18.7 业务实例和三个 pgactive 2.1.10 传输实例。下表是两次演练各自的结果。候选版的跨机验收仍待完成。
+
+| 阶段 | 每端业务行 | 每端删除版本 | 每端包数 / 回执数 | pgactive 投递方向 |
+|---|---:|---:|---:|---:|
+| 升到开发版 | 7 | 0 | 6 / 6 | 6 |
+| 恢复归档并退回起始版本 | 9 | 1 | 9 / 9 | 6 |
+| 旧版继续写入 | 12 | 1 | 12 / 12 | 6 |
+| 再次升到开发版 | 15 | 1 | 15 / 15 | 6 |
+
+升级后的故障轮次中，A、B 各新增一行，C 在同一事务里更新 `id=3`、删除 `id=4` 并新增 `id=23`。归档路径不可用时三对均拒绝传输，三个库各保留一笔未封包事务。切回原版后，三个库的回执逐笔匹配故障期间记录的事务标识和有序事件编号。后续写入与再次升级都保留了 `id=4` 的删除版本。各端包体摘要、回执、行版本、归档和控制器代次均通过核对。
+
+脚本按三个活跃成员的实际标识核对六个方向，每个方向只传一笔，随后一轮六个方向均为空闲。用第一对的报告替换第三对后，报告仍含六条 pgactive 记录，检查会拒绝重复方向。在容器内直接向脚本传入摘要错误的同名包、缺失文件、符号链接或与目标版本相同的包时，脚本均在建库前拒绝。
+
 ## 复现
 
-在已备好[核验过的 pgactive 扩展包](../../deploy/pgactive/README.md#在隔离容器复现)的环境运行以下命令。旧版安装包摘要由脚本在解压前检查。
+在已备好[核验过的 pgactive 扩展包](../../deploy/pgactive/README.md#在隔离容器复现)的环境运行以下命令。脚本按固定 SHA-256 校验旧包副本，校验通过后才解压。把示例路径替换为已核验的文件路径，再换用 v0.8.0 包单独运行一次。
 
 ```bash
 make managed-upgrade-test \
   PGACTIVE_BUNDLE=/path/to/verified.tgz \
-  PREVIOUS_PACKAGE=/path/to/PGMultiMasterSync-0.8.0-linux-amd64.tar.gz
+  PREVIOUS_PACKAGE=/path/to/PGMultiMasterSync-0.9.0-linux-amd64.tar.gz
 ```
 
-三端实验环境还可在独立的 0700 工作目录中，以非 root 用户运行 `bash /path/to/tests/managed.sh --lab`。要求三个空库同名，`CASE_DATABASE` 使用 `pgmms_recovery_` 加 1 至 16 个小写字母或数字。导出 `PGMMS_SCENARIO=upgrade` 并设置 `PGMMS_PREVIOUS_ARCHIVE`、`PGMMS`、`PGSERVICEFILE` 和 `PGPASSFILE` 的绝对路径，服务名为 `a`、`b`、`c`。在控制机配置好 PostgreSQL 18.7 工具和 pgactive。保留测试目录内的每轮报告。切勿对现有业务组运行故障脚本。
+三端实验环境还可在独立的 0700 工作目录中，以非 root 用户运行 `bash /path/to/tests/managed.sh --lab`。要求三个空库同名，`CASE_DATABASE` 使用 `pgmms_recovery_` 加 1 至 16 个小写字母或数字。导出 `PGMMS_SCENARIO=upgrade` 并设置 `PGMMS_PREVIOUS_ARCHIVE`、`PGMMS`、`PGSERVICEFILE` 和 `PGPASSFILE` 的绝对路径，服务名为 `a`、`b`、`c`。在控制机配置好 PostgreSQL 18.7 工具和 pgactive。保留测试目录内的每轮 JSON 报告及 `.proof` 文件。每个阶段的 `.proof` 依次记录三端一致的原包、回执和行版本摘要。切勿对现有业务组运行故障脚本。
 
 | 对象 | SHA-256 |
 |---|---|
+| v0.9.0 发布包 | `dd3251e16d959bb2657a0e613b8e9f73fe2b4c29e45ac48345ba7cfe80c14ceb` |
 | v0.8.0 发布包 | `e7fd78f5d3118bd843ee22fd4ce00d61c81491ae6d4ffc96c8c589a553295df9` |
-| 开发版 Linux amd64 程序 | `17a4e5340599471b7b1af3ba86539bc0773eced0c4287cefaf186fb59d640fcd` |
-| 复测脚本 `tests/managed-upgrade.sh` | `206c07318f66a765a53782a02fa091b0d86bc300bc582e28202c4cf43efb9c2d` |
+| 12 月 22 日演练的开发版 Linux amd64 程序 | `17a4e5340599471b7b1af3ba86539bc0773eced0c4287cefaf186fb59d640fcd` |
+| 12 月 22 日复测脚本 `tests/managed-upgrade.sh` | `206c07318f66a765a53782a02fa091b0d86bc300bc582e28202c4cf43efb9c2d` |

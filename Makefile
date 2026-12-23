@@ -81,7 +81,7 @@ membership-test:
 
 PGMMS_SCENARIO ?= wal
 managed-upgrade-test: override PGMMS_SCENARIO = upgrade
-managed-upgrade-test: PGMMS_UPGRADE_INPUT = --mount "type=bind,source=$(abspath $(PREVIOUS_PACKAGE)),target=/input/v080.tgz,readonly"
+managed-upgrade-test: PGMMS_UPGRADE_INPUT = --mount "type=bind,source=$(abspath $(PREVIOUS_PACKAGE)),target=/input/previous.tgz,readonly"
 relay-test managed-test managed-upgrade-test native-test timeout-test timeout-reference:
 	$(if $(filter managed-upgrade-test,$@),test -n "$(PREVIOUS_PACKAGE)" && test -f "$(PREVIOUS_PACKAGE)")
 	test -n "$(PGACTIVE_BUNDLE)" && test -f "$(PGACTIVE_BUNDLE)"
