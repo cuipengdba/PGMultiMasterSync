@@ -163,7 +163,7 @@ func Join(ctx context.Context, target, source, label, token string) (json.RawMes
 	}
 
 	// After source commit, a lost target session requires inspection.
-	incomplete := errors.New("join installation unconfirmed after snapshot, inspect membership on both databases before retrying")
+	incomplete := errors.New("join installation unconfirmed after snapshot, inspect membership on both databases before retrying. Run pgmms join --verify --db TARGET --from FOUNDER --node NAME")
 	if err = copyInput(in, raw); err != nil {
 		return nil, incomplete
 	}

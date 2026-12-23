@@ -23,11 +23,12 @@ func network(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	f.SetOutput(io.Discard)
 	local := f.String("db", "", "local database")
 	var peer, label, directory string
-	var space, check bool
+	var space, check, verify bool
 	if args[0] == "join" {
 		f.StringVar(&peer, "from", "", "source database")
 		f.StringVar(&label, "node", "", "new member name")
 		f.BoolVar(&check, "check", false, "check both databases without reading an invitation")
+		f.BoolVar(&verify, "verify", false, "compare membership records after a join without reading an invitation")
 	} else if args[0] == "sync" {
 		f.StringVar(&peer, "peer", "", "peer database")
 	} else if args[0] == "archive" {
@@ -37,7 +38,7 @@ func network(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || (!space && !endpoint(*local)) || (space && *local != "") ||
 		((args[0] == "join" || args[0] == "sync") && (!endpoint(peer) || peer == *local)) ||
 		(args[0] == "archive" && !filepath.IsAbs(directory)) || (args[0] == "join" && !check && !nodeName.MatchString(label)) ||
-		(check && label != "") {
+		(check && (verify || label != "")) {
 		if err == flag.ErrHelp {
 			fmt.Fprintln(stdout, help)
 			return 0
@@ -73,6 +74,13 @@ func network(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 			fmt.Fprintln(stdout, token)
 		}
 	case "join":
+		if verify {
+			report := db.VerifyJoin(ctx, *local, peer, label)
+			if json.NewEncoder(stdout).Encode(report) != nil || !report.OK {
+				return 1
+			}
+			return 0
+		}
 		if check {
 			report, err := db.CheckJoin(ctx, *local, peer)
 			if err != nil {

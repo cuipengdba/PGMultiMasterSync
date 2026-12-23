@@ -34,7 +34,27 @@ Ordinary `join` repeats the checks and verifies the schema list inside the found
 
 Ordinary `join` takes the same transaction-level advisory lock as `init` on the target and keeps that connection through installation. If two services point to the same database, a competing join returns `join target busy` before it redeems its invitation. Wait for the other command to finish, then check membership and the target before retrying. Keep the database dedicated to this operation. Arbitrary DDL and older clients can bypass the protection.
 
-The founder and destination commit separately. If you see `join installation unconfirmed after snapshot`, the founder has allocated a member and the target outcome is unknown. Check `pgmms status` on both databases and `pgmms.members` on the founder before issuing another invitation.
+The founder and destination commit separately. If you see `join installation unconfirmed after snapshot`, the founder has allocated a member and the target outcome is unknown. [Verify the join](#verify-a-join) before issuing another invitation.
+
+## Verify a join
+
+A timeout or lost reply can follow a successful target commit. Wait for the original command to finish, check both service mappings, then use the original deployment roles and node name. Development builds support this read-only check without an invitation.
+
+```bash
+pgmms join --verify --db @b --from @a --node B
+```
+
+| `state` | What to do |
+|---|---|
+| `matched` | The founder redeemed one invitation for B. Both sides agree on the group, founder, labels and active member IDs. Skip rejoining and check `status` and data digests |
+| `source_only` | A assigned a member but this destination has no `pgmms` schema. Confirm the original installation stopped and check for a changed service mapping. Preserve the founder's record |
+| `unassigned` | A has no such label and B has no `pgmms` schema. Run `join --check` and check invitation validity before retrying |
+| `mismatch` | Identity or redemption evidence differs. Check the node name, service selection and backup history before retrying |
+| `inactive` | Check for isolation, retirement or an inconsistent local label |
+| `unsupported` | Check for controller binding, a retirement marker, recovery or a direct pgactive installation. Use [membership management](MEMBERSHIP.md) for managed groups |
+| `unknown` | Check connectivity, deployment role, installation and version. Preserve the current state |
+
+Only `matched` returns `ok=true` and exits 0. Other states exit 1. Invalid arguments exit 2. The two databases supply independent snapshots. Matching logical identities cannot distinguish an unmanaged clone with identical metadata or establish data convergence. This check never redeems an invitation, changes membership or lifts isolation.
 
 ## Retry and verification
 

@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- [`pgmms join --verify`](docs/en/SYNC.md#verify-a-join) compares membership and redemption records after a lost join reply without requiring another invitation.
+
 - [Join](docs/en/SYNC.md) holds the destination's installation lock from the empty database check through commit. Concurrent attempts with separate invitations can no longer allocate two members for that destination.
 
 - [Join preflight](docs/en/SYNC.md#preflight-a-new-member) checks both databases before redemption to avoid allocating a member when the target lacks required privileges. Run `pgmms join --check` separately to diagnose setup issues.

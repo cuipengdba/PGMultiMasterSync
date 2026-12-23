@@ -13,6 +13,11 @@ cp "$base"/{state,identity,control} "$root/copy/"
 reject bash "$manager" once "$root/copy"
 [[ ! -e $root/copy/g1 ]]
 if ! $lab; then
+    verify_rc=0
+    PGOPTIONS='-c default_transaction_read_only=on' "$PGMMS" join --verify --db @c --from @a --node C \
+        </dev/null >join-verify.out 2>join-verify.err || verify_rc=$?
+    [[ $verify_rc == 1 && ! -s join-verify.err && $(cat join-verify.out) == '{"ok":false,"state":"unsupported"}' ]]
+    echo 'PASS: join verification declined a controller-bound group'
     sql b "UPDATE pgmms.members SET state='isolated' WHERE label='C'"
     reject once
     [[ $(sql b "SELECT state FROM pgmms.members WHERE label='C'") == isolated ]]

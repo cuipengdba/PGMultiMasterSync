@@ -181,7 +181,17 @@ for n in a b; do
 done
 echo 'PASS: non-superuser deployers synced both ways, DML roles had no metadata or trigger control'
 
+verify_join(){
+    PGOPTIONS='-c default_transaction_read_only=on' pgmms join --verify --db "$1" --from "$a" --node B </dev/null
+}
+unknown_join(){
+    denied verify_join "$1"
+    [[ ! -s rejected.err && $(cat rejected.out) == '{"ok":false,"state":"unknown"}' ]]
+}
+[[ $(verify_join "$b") == '{"ok":true,"state":"matched"}' ]]
+unknown_join @app_writer_b
 admin postgres 'ALTER ROLE deploy_b NOLOGIN'
+unknown_join "$b"
 denied pgmms status --db "$b"
 [[ ! -s rejected.out && $(cat rejected.err) == 'database connection failed' ]]
 client app_writer_a "UPDATE inventory.items SET note='private-updated' WHERE id=1"
@@ -197,7 +207,10 @@ rotate deploy_b >>next
 admin postgres 'ALTER ROLE deploy_b LOGIN'
 denied pgmms status --db "$b"
 [[ ! -s rejected.out && $(cat rejected.err) == 'database connection failed' ]]
+unknown_join "$b"
 mv -T next pgpass
+[[ $(verify_join "$b") == '{"ok":true,"state":"matched"}' ]]
+echo 'PASS: join verification hid denied metadata and login failures, matched again after rotation'
 sync_once >recovered
 sync_once >idle
 pgmms-monitor --peers "$a,$b" >monitor

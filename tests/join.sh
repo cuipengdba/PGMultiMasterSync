@@ -76,9 +76,53 @@ rc=0
 "$bin" join --db other_db --node C --from source_db <ticket_b >retry.out 2>retry.err || rc=$?
 [[ $rc == 1 && $(counts) == '2|1|2' ]]
 [[ $(query other_db "SELECT to_regnamespace('pgmms') IS NULL AND pg_try_advisory_xact_lock(hashtextextended('PGMultiMasterSync/init',0))") == t ]]
-"$bin" join --db other_db --node C --from source_db <ticket_c >/dev/null
-[[ $(counts) == '2|2|3' ]]
+# Forward the preflight line, then discard only the final reply. PostgreSQL
+# must still finish the original transaction successfully.
+mkdir lost
+cat >lost/psql <<'END'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ " $* " == *" -d other_db "* ]]; then
+    "$REAL_PSQL" "$@" | {
+        IFS= read -r line
+        printf '%s\n' "$line"
+        IFS= read -r receipt
+        [[ $receipt == *'"initialized"'* ]]
+    }
+    touch discarded
+else
+    exec "$REAL_PSQL" "$@"
+fi
+END
+chmod 700 lost/psql
+rc=0
+PATH="$PWD/lost:$PATH" "$bin" join --db other_db --node C --from source_db <ticket_c >lost.out 2>lost.err || rc=$?
+[[ $rc == 1 && -f discarded && ! -s lost.out && $(counts) == '2|2|3' ]]
+grep -q 'join installation unconfirmed after snapshot' lost.err
+[[ $(query other_db 'SELECT node_name FROM pgmms.node') == C ]]
 echo 'PASS: source refusal released target lock, unused invitation admitted C elsewhere'
+echo 'PASS: target committed, final installation reply deliberately lost'
+
+verify(){
+    local expected=$1 db=$2 label=$3 source=${4:-source_db} ok=false want=1 got=0
+    if [[ $expected == matched ]]; then ok=true; want=0; fi
+    PGOPTIONS='-c default_transaction_read_only=on' "$bin" join --verify --db "$db" --from "$source" --node "$label" \
+        </dev/null >verify.out 2>verify.err || got=$?
+    if [[ $got != "$want" ]]; then echo "expected $expected exit $want got $got" >&2; return 1; fi
+    [[ ! -s verify.err && $(cat verify.out) == "{\"ok\":$ok,\"state\":\"$expected\"}" ]]
+}
+verify matched other_db C
+verify matched @alias_b B
+verify mismatch @alias_b C
+verify mismatch other_db C @alias_b
+verify unknown missing_db C
+createdb empty_db
+verify source_only empty_db C
+verify unassigned empty_db D
+query empty_db 'CREATE SCHEMA pgmms'
+verify unknown empty_db C
+[[ $(counts) == '2|2|3' ]]
+echo 'PASS: read-only join verification identified committed membership, missing target, wrong service and unknown metadata'
 query target_db 'INSERT INTO public.items VALUES (20)'
 query other_db 'INSERT INTO public.items VALUES (30)'
 "$bin" run --once --peers source_db,target_db,other_db >round
@@ -89,3 +133,13 @@ for n in source_db target_db other_db; do
     [[ $(query "$n" 'SELECT count(*)=3 FROM pgmms.members') == t ]]
 done
 echo 'PASS: three real members converged, all six directions idle'
+
+# Change only disposable metadata after checking all data paths.
+query other_db "UPDATE pgmms.members SET state='isolated' WHERE label='C'"
+verify inactive other_db C
+[[ $(query other_db "SELECT state FROM pgmms.members WHERE label='C'") == isolated ]]
+query other_db "UPDATE pgmms.members SET state='active' WHERE label='C'"
+query source_db "UPDATE pgmms.invites SET redeemed_by=NULL WHERE redeemed_by=(SELECT member_id FROM pgmms.members WHERE label='C')"
+verify mismatch other_db C
+[[ $(counts) == '2|1|3' ]]
+echo 'PASS: inactive member and missing redemption rejected without metadata edits'

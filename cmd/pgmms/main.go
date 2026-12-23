@@ -27,6 +27,7 @@ const help = `PGMultiMasterSync | 多主同步预览版
   pgmms join --check --db replica --from shop
   pgmms invite --db shop
   pgmms join --db replica --from shop --node B < invite.txt
+  pgmms join --verify --db replica --from shop --node B
   pgmms sync --db shop --peer replica
   pgmms migrate --db @a [--stage] 001-items.sql
   pgmms migrate --db @a --withdraw 001-items.sql
