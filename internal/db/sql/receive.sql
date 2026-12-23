@@ -1,6 +1,6 @@
 DO $$
 DECLARE r jsonb:=pg_temp.input(); item jsonb; actor uuid:=(r->>'node')::uuid;
-        packet jsonb; seq bigint; prev text; cursor_pos bigint; t record;
+        packet jsonb; seq bigint; same_packet boolean; cursor_pos bigint; t record;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended('pgmms receive',0));
     FOR t IN SELECT * FROM pgmms.tables ORDER BY relid LOOP
@@ -39,9 +39,19 @@ BEGIN
         ELSIF jsonb_array_length(packet->'events')=0 OR (packet->>'tx') !~ '^[0-9]+$' THEN
             RAISE EXCEPTION 'invalid event envelope';
         END IF;
-        SELECT digest INTO prev FROM pgmms.packets WHERE origin=actor AND batch=seq;
+        -- A duplicate must still match the stored body and its own local
+        -- receipt. The receipt can have advanced since the original send.
+        SELECT p.digest=item->>'digest' AND p.digest=pgmms.digest(p.body)
+           AND p.tx=packet->>'tx' AND EXISTS (
+               SELECT FROM pgmms.receipts rec
+               WHERE (rec.origin,rec.batch)=(p.origin,p.batch)
+                 AND (rec.tx,rec.digest,rec.state,rec.reason,rec.event_ids)
+                     IS NOT DISTINCT FROM
+                     (p.tx,p.digest,p.state,p.reason,pgmms.packet_event_ids(packet))
+           ) INTO same_packet
+        FROM pgmms.packets p WHERE p.origin=actor AND p.batch=seq;
         IF FOUND THEN
-            IF prev<>item->>'digest' THEN RAISE EXCEPTION 'duplicate packet differs'; END IF;
+            IF same_packet IS NOT TRUE THEN RAISE EXCEPTION 'duplicate packet or receipt differs'; END IF;
             CONTINUE;
         END IF;
         IF seq<>cursor_pos+1 THEN RAISE EXCEPTION 'missing transaction history'; END IF;

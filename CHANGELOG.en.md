@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- [Duplicate delivery](docs/acceptance/replay.md) now rechecks the stored transaction and local receipt. A damaged body, missing receipt or change in event order rolls back the receive transaction.
+
 - The [managed controller](docs/en/MEMBERSHIP.md) now reports an unrecorded relay detach separately from ordinary disconnection or an unverified slot state.
 
 - [`pgmms join --verify`](docs/en/SYNC.md#verify-a-join) compares membership and redemption records after a lost join reply without requiring another invitation.

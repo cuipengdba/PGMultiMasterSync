@@ -58,6 +58,8 @@ Only `matched` returns `ok=true` and exits 0. Other states exit 1. Invalid argum
 
 ## Retry and verification
 
+For each [duplicate packet](../acceptance/replay.md), the development build recomputes the stored body digest and checks the transaction ID, current local state, reason and event order against the receipt. A mismatch rolls back the receive transaction. Preserve the database and check backups and archives before attempting recovery. Never fabricate a receipt. This check covers only the duplicates in the current delivery.
+
 After a reboot, confirm that PostgreSQL has recovered from the original data directory and accepts connections. Keep the worker running. Check for catch-up followed by idle rounds, then compare node identities, pending transactions and data digests. See the [power loss and credential rotation test](POWER.md).
 
 When noninteractive psql reports a connection failure, `doctor`, `init` and `status` exit with code 1 and print `database connection failed` in the v0.9.0 preview build. After a password rotation, check the worker's protected password file and review server connection logs on a trusted terminal. Keep passwords out of command arguments.

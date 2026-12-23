@@ -65,6 +65,11 @@ file=$(mktemp fault/incoming.XXXXXXXX)
 trap 'rm -f -- "$file"' EXIT
 cat >"$file"
 if grep -q 'PERFORM pgmms.drain' "$file"; then
+    if [[ ${CAPTURE_WAITING:-} == 1 ]]; then
+        "$REAL_PSQL" "$@" <"$file"
+        mv "$file" fault/waiting.sql
+        exit 0
+    fi
     "$REAL_PSQL" "$@" <"$file" >/dev/null
     mv "$file" fault/committed.sql
     exit 1
@@ -84,14 +89,20 @@ require b "SELECT count(*)=1 AND bool_and(state='applied') AND pgmms.receipts_ma
 echo 'PASS T08: committed receiver survived lost acknowledgment, duplicate COPY and normal retry'
 sql b 'BEGIN; INSERT INTO items VALUES(4,40); UPDATE items SET qty=31 WHERE id=3; COMMIT'
 rc=0
-pair b c 2>fault/waiting.log || rc=$?
-[[ $rc == 1 ]]
+CAPTURE_WAITING=1 PATH="$PWD/fault:$PATH" pair b c 2>fault/waiting.log || rc=$?
+[[ $rc == 1 && -s fault/waiting.sql ]]
+replay_waiting(){ psql -XqAtw -v ON_ERROR_STOP=1 -d service=c <fault/waiting.sql >/dev/null; }
+replay_waiting
 require c "SELECT array_agg(id ORDER BY id)=ARRAY[1,2] AND array_agg(qty ORDER BY id)=ARRAY[10,20]
     AND (SELECT count(*) FROM pgmms.packets WHERE state='waiting' AND reason='predecessor')=1
     AND pgmms.receipts_match() FROM items"
 pair a c
 round
-require c "SELECT array_agg(qty ORDER BY id)=ARRAY[11,31,40] FROM items"
+replay_waiting
+require c "SELECT array_agg(qty ORDER BY id)=ARRAY[11,31,40]
+    AND (SELECT count(*)=2 AND bool_and(state='applied') FROM pgmms.packets)
+    AND pgmms.receipts_match() FROM items"
+echo 'PASS T08: the same duplicate was safe before and after its local receipt advanced'
 echo 'PASS T08: out-of-order transaction stayed atomic and drained after its predecessor'
 sql c 'BEGIN; UPDATE items SET qty=12 WHERE id=1; UPDATE items SET qty=32 WHERE id=3; COMMIT'
 round
@@ -108,6 +119,40 @@ proof(){
 }
 before=$(proof b)
 [[ -n $before ]]
+# Probe only the receive path, in the original COPY transaction. Roll back
+# even if a broken receiver accepts the duplicate. Never commit the faults.
+[[ $(head -n1 fault/committed.sql) == 'BEGIN;' && $(tail -n1 fault/committed.sql) == 'COMMIT;' ]]
+reject_duplicate(){
+    local name=$1 mutation=$2 rc=0
+    {
+        echo 'BEGIN;'
+        echo "$mutation WHERE origin=(SELECT member_id FROM pgmms.members WHERE label='A') AND batch=1 RETURNING batch AS touched \gset"
+        sed '1d;$d' fault/committed.sql
+        echo 'ROLLBACK;'
+    } >fault/probe.sql
+    psql -XqAtw -v ON_ERROR_STOP=1 -d service=b <fault/probe.sql >fault/probe.out 2>fault/probe.err || rc=$?
+    if [[ $rc != 3 ]] || ! grep -Fq 'duplicate packet or receipt differs' fault/probe.err; then
+        echo "unexpected duplicate result for $name (exit $rc)" >&2
+        return 1
+    fi
+    [[ $(proof b) == "$before" ]]
+}
+reject_duplicate body "UPDATE pgmms.packets SET body=body-'events'"
+reject_duplicate tx "UPDATE pgmms.packets SET tx='0'"
+reject_duplicate missing 'DELETE FROM pgmms.receipts'
+reject_duplicate digest "UPDATE pgmms.receipts SET digest='bad'"
+reject_duplicate state "UPDATE pgmms.receipts SET state='waiting'"
+reject_duplicate reason "UPDATE pgmms.receipts SET reason='unexpected'"
+reject_duplicate order 'UPDATE pgmms.receipts SET event_ids=array_reverse(event_ids)'
+echo 'PASS T08: duplicate rejected on changed body, tx, missing receipt, digest, state, reason and event order'
+pids=()
+for i in 1 2 3 4; do
+    replay &
+    pids+=($!)
+done
+for pid in "${pids[@]}"; do wait "$pid"; done
+[[ $(proof b) == "$before" ]]
+echo 'PASS T08: four concurrent duplicates left rows, versions, packets and receipts unchanged'
 replay
 replay
 [[ $(proof b) == "$before" ]]
