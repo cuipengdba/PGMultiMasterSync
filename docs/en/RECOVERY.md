@@ -39,6 +39,14 @@ Managed groups use only their existing controller with both environment variable
 4. Flush verified packets to the private archive before retrying failed links. A `baseline_retry` flag marks a retry. Restore local receipt states and use ordinary atomic replay on new receivers. Post-scan edits still undergo version checks. A conflicting write rolls back the whole incoming transaction.
 5. After interruption, reuse complete files and local receipts. Damaged files, redirects and access failures block recovery. Verify using `baseline --check`. Retain both branches when a [conflict](SYNC.md) needs review.
 
+## Paged delivery and concurrent retries
+
+A page contains at most 256 transaction packets. The development build includes the count and an ordered digest of the preceding transaction IDs, packet digests and event IDs with every page. The receiver checks that prefix in the same transaction as the incoming changes. It can verify identical older pages even after later batches have arrived. Concurrent senders each advance only through the pages they checked.
+
+This works without a schema or configuration change. Checking earlier receipts costs more as history grows. The check uses stored digests. [Verify the packets and archive files](ARCHIVE.md) separately. Before restoring a database, stop writes and synchronization and let outstanding operations finish.
+
+A mismatch rolls back the incoming page. Previously committed pages remain. If retries keep failing, preserve both databases, archives and controller state. Check each member's `status` and compare histories with [`pgmms-monitor`](MONITOR.md). Investigate [divergent histories](BACKUP.md) before resuming. Keep receipts and counters intact and avoid replaying test files.
+
 ## Limits
 
 Baselines omit raw values. Missing receipts, gaps before the baseline, absent old images, repeated changes to one key, overwritten intermediate versions, missing decisions or schema changes may prevent reconstruction. Preserve all copies. Never reset counters or fabricate receipts.

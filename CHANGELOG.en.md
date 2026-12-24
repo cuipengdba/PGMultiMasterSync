@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Check the [acknowledged history before applying each page](docs/en/RECOVERY.md#paged-delivery-and-concurrent-retries). Another worker's later acknowledgment can no longer cause a sender to skip its own remaining pages.
+
 - Add a [three-writer catch-up test](docs/en/CAPACITY.md#catch-up-with-writes) with per-direction delivery checks, writes during recovery, timing and archive sizes.
 
 - Record the batch count and receipt digest for new retirements. The controller stops on identical losses and supports [read-only verification](docs/en/MEMBERSHIP.md#retired-writer-history). [Defer retirement](docs/en/UPGRADE.md) while rollback to an older controller is required.

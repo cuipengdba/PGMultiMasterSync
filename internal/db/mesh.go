@@ -328,7 +328,10 @@ func deliver(ctx context.Context, from, to string, source, target hello, pair Re
 		}
 		d.unresolved = *ack.Unresolved
 		d.Transactions += int64(len(block.Packets))
-		start = ack.Received
+		// A concurrent worker may already have delivered later pages.
+		// This receipt only verifies the prefix and packets we sent.
+		// Check every remaining page up to our original export limit.
+		start += int64(len(block.Packets))
 		if start >= high {
 			return d, nil
 		}

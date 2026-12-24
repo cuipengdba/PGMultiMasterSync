@@ -65,6 +65,19 @@ file=$(mktemp fault/incoming.XXXXXXXX)
 trap 'rm -f -- "$file"' EXIT
 cat >"$file"
 if grep -q 'PERFORM pgmms.drain' "$file"; then
+    if [[ ${CAPTURE_PAGE:-} == first || ${CAPTURE_PAGE:-} == tail ]]; then
+        if [[ $CAPTURE_PAGE == first ]]; then "$REAL_PSQL" "$@" <"$file" >/dev/null; fi
+        mv "$file" "fault/$CAPTURE_PAGE.sql"
+        exit 1
+    fi
+    if [[ ${CAPTURE_PAGE:-} == race ]]; then
+        if [[ ! -s fault/parallel.json ]]; then
+            PATH=${PATH#*:} "$REPLAY_BIN" sync --db @a --peer @c >fault/parallel.json
+        fi
+        echo page >>fault/pages
+        "$REAL_PSQL" "$@" <"$file"
+        exit 0
+    fi
     if [[ ${CAPTURE_WAITING:-} == 1 ]]; then
         "$REAL_PSQL" "$@" <"$file"
         mv "$file" fault/waiting.sql
@@ -162,3 +175,111 @@ for n in a b c; do
     "$bin" status --db "@$n" >/dev/null
 done
 echo "PASS T08: late duplicates preserve 3 rows, 1 tombstone, 7 events, 3 packets, 3 receipts and all digests $before"
+
+# Force two exports. Drop the first reply only after COMMIT and capture
+# the remaining page before it reaches B. Keep the original COPY files.
+psql -XqAtw -v ON_ERROR_STOP=1 -d service=a <<'SQL'
+SELECT format('INSERT INTO items VALUES(%s,%s)',1000+i,i)
+FROM generate_series(1,257) i ORDER BY i
+\gexec
+SQL
+capture_page(){
+    local mode=$1 rc=0
+    CAPTURE_PAGE="$mode" PATH="$PWD/fault:$PATH" pair a b 2>"fault/$mode.log" || rc=$?
+    [[ $rc == 1 && -s fault/$mode.sql ]]
+    [[ $(head -n1 "fault/$mode.sql") == 'BEGIN;' && $(tail -n1 "fault/$mode.sql") == 'COMMIT;' ]]
+}
+capture_page first
+first_page(){
+    require b "SELECT count(*)=259 AND count(*) FILTER(WHERE id>1000 AND qty=id-1000)=256
+        AND max(id)=1256 AND pgmms.receipts_match()
+        AND (SELECT count(*)=259 AND bool_and(state='applied') FROM pgmms.packets)
+        AND (SELECT count(*)=257 AND max(batch)=257 FROM pgmms.receipts r
+             JOIN pgmms.members m ON r.origin=m.member_id WHERE m.label='A')
+        FROM items"
+}
+first_page
+echo 'PASS T08: lost reply after 256 transactions committed, last page still absent'
+sql a 'BEGIN; UPDATE items SET qty=1001 WHERE id=1001; DELETE FROM items WHERE id=1002; INSERT INTO items VALUES(2000,9); COMMIT'
+capture_page tail
+first_page
+
+# The tail was exported after the inventory matched. Simulate a different
+# prefix inside the receiving transaction and always roll the probe back.
+reject_tail(){
+    local mutation=$1 rc=0
+    {
+        echo 'BEGIN;'
+        cat
+        sed '1d;$d' fault/tail.sql
+        echo 'ROLLBACK;'
+    } >fault/probe.sql
+    psql -XqAtw -v ON_ERROR_STOP=1 -d service=b <fault/probe.sql >fault/probe.out 2>fault/probe.err || rc=$?
+    if [[ $rc != 3 || -s fault/probe.out ]] || ! grep -Fq 'delivery prefix differs' fault/probe.err; then
+        echo "unexpected tail result for $mutation (exit $rc)" >&2
+        return 1
+    fi
+    first_page
+}
+reject_tail fork <<'SQL'
+UPDATE pgmms.packets SET body=body||jsonb_build_object('fixture',true)
+  WHERE origin=(SELECT member_id FROM pgmms.members WHERE label='A') AND batch=2;
+UPDATE pgmms.packets SET digest=pgmms.digest(body)
+  WHERE origin=(SELECT member_id FROM pgmms.members WHERE label='A') AND batch=2;
+UPDATE pgmms.receipts r SET digest=p.digest FROM pgmms.packets p
+  WHERE (r.origin,r.batch)=(p.origin,p.batch) AND p.batch=2 AND p.body ? 'fixture';
+SELECT 1 AS changed FROM pgmms.packets p
+  WHERE batch=2 AND body ? 'fixture' AND digest=pgmms.digest(body) AND pgmms.receipts_match() \gset
+SQL
+reject_tail missing <<'SQL'
+DELETE FROM pgmms.receipts WHERE origin=(SELECT member_id FROM pgmms.members WHERE label='A')
+  AND batch=2 RETURNING batch AS touched \gset
+SQL
+reject_tail order <<'SQL'
+UPDATE pgmms.receipts SET event_ids=array_reverse(event_ids)
+  WHERE origin=(SELECT member_id FROM pgmms.members WHERE label='A')
+  AND batch=1 AND cardinality(event_ids)=3 RETURNING batch AS touched \gset
+SQL
+echo 'PASS T08: stale tail rejected after a prefix fork, missing receipt or reordered events'
+
+pair a b
+[[ $(grep -o '"transactions":2' pair.json|wc -l) == 1 ]]
+# The second worker finishes both pages while the first is about to send
+# page one. Its longer receipt cannot vouch for the first worker's tail.
+CAPTURE_PAGE=race REPLAY_BIN="$bin" PATH="$PWD/fault:$PATH" pair a c
+[[ $(wc -l <fault/pages) == 2 ]]
+for report in pair.json fault/parallel.json; do
+    [[ $(grep -o '"transactions":258' "$report"|wc -l) == 1 ]]
+done
+echo 'PASS T08: a concurrent delivery of both pages did not skip the remaining tail check'
+page_proof(){
+    sql "$1" "SELECT pgmms.digest(jsonb_agg(to_jsonb(i) ORDER BY id)),
+        (SELECT pgmms.digest(jsonb_agg(to_jsonb(v) ORDER BY entity_id,row_key)) FROM pgmms.versions v),
+        (SELECT pgmms.digest(jsonb_agg(to_jsonb(p) ORDER BY origin,batch)) FROM pgmms.packets p),
+        (SELECT pgmms.digest(jsonb_agg(to_jsonb(r) ORDER BY origin,batch)) FROM pgmms.receipts r)
+       FROM items i HAVING count(*)=260
+        AND count(*) FILTER(WHERE id BETWEEN 1003 AND 1257 AND qty=id-1000)=255
+        AND array_agg(id ORDER BY id) FILTER(WHERE id NOT BETWEEN 1003 AND 1257)=ARRAY[1,3,4,1001,2000]
+        AND array_agg(qty ORDER BY id) FILTER(WHERE id NOT BETWEEN 1003 AND 1257)=ARRAY[12,32,40,1001,9]
+        AND (SELECT count(*)=262 AND count(*) FILTER(WHERE deleted)=2
+             AND bool_and(NOT deleted OR row_key IN ('{\"id\":2}'::jsonb,'{\"id\":1002}'::jsonb))
+             FROM pgmms.versions)
+        AND (SELECT count(*)=261 AND sum(cardinality(r.event_ids))=267
+             AND bool_and(p.state='applied' AND p.digest=pgmms.digest(p.body)
+                  AND r.event_ids=pgmms.packet_event_ids(p.body))
+             FROM pgmms.packets p JOIN pgmms.receipts r USING(origin,batch))
+        AND pgmms.receipts_match() AND pgmms.ledger_ok()"
+}
+expected=$(page_proof a)
+[[ -n $expected && $(page_proof b) == "$expected" ]]
+for page in tail first tail; do
+    psql -XqAtw -v ON_ERROR_STOP=1 -d service=b <"fault/$page.sql" >/dev/null
+    [[ $(page_proof b) == "$expected" ]]
+done
+round
+[[ $(grep -o '"transactions":0' round.json|wc -l) == 6 ]]
+for n in a b c; do
+    [[ $(page_proof "$n") == "$expected" ]]
+    "$bin" status --db "@$n" >/dev/null
+done
+echo "PASS T08: resumed two transactions, delayed pages preserved 260 rows, 2 tombstones, 267 events, 261 receipts $expected"

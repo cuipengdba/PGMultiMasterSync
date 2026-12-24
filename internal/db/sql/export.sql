@@ -19,5 +19,11 @@ part AS (
 SELECT jsonb_build_object('node',node_id,'peer',pg_temp.input()->'node','group',group_id,
     'members',CASE WHEN node_id=coordinator THEN (SELECT jsonb_agg(m) FROM pgmms.members m) ELSE '[]'::jsonb END,
     'manifest',pgmms.transfer_digest(),'through',next_batch-1,
+    -- Bind this page to the sender's prefix in the same snapshot as the
+    -- packets. Receipt state and reason can legitimately differ by peer.
+    -- Reduce each receipt to a fixed-size digest before aggregation.
+    'base',last,'prefix',(SELECT encode(sha256(convert_to(coalesce(string_agg(
+         pgmms.digest(jsonb_build_array(tx,digest,event_ids)),'' ORDER BY batch),''),'UTF8')),'hex')
+         FROM pgmms.receipts WHERE origin=node_id AND batch<=last),
     'packets',coalesce((SELECT jsonb_agg(jsonb_build_object('body',body,'digest',digest) ORDER BY batch) FROM part),'[]'::jsonb))
 FROM local,pgmms.mesh;

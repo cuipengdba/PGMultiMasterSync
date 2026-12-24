@@ -1,6 +1,7 @@
 DO $$
 DECLARE r jsonb:=pg_temp.input(); item jsonb; actor uuid:=(r->>'node')::uuid;
         packet jsonb; seq bigint; same_packet boolean; cursor_pos bigint; t record;
+        prior bigint:=(r->>'base')::bigint; page_pos bigint:=prior;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended('pgmms receive',0));
     FOR t IN SELECT * FROM pgmms.tables ORDER BY relid LOOP
@@ -13,15 +14,32 @@ BEGIN
         OR NOT EXISTS(SELECT FROM pgmms.members WHERE member_id=actor AND state='active') THEN
         RAISE EXCEPTION 'unexpected sender or schema';
     END IF;
+    -- The earlier inventory can predate a restore or a concurrent delivery.
+    -- Check the entire acknowledged prefix while holding the receive lock.
+    -- A later valid suffix is allowed when replaying an old page.
+    SELECT count(*) INTO cursor_pos FROM pgmms.packets WHERE origin=actor
+        HAVING count(*)=coalesce(max(batch),0);
+    IF prior IS NULL OR prior<0 OR cursor_pos IS NULL OR cursor_pos<prior OR (
+        SELECT count(*)=prior AND encode(sha256(convert_to(coalesce(string_agg(
+            pgmms.digest(jsonb_build_array(rec.tx,rec.digest,rec.event_ids)),'' ORDER BY rec.batch),
+            ''),'UTF8')),'hex')=r->>'prefix'
+        FROM pgmms.receipts rec JOIN pgmms.packets p USING(origin,batch)
+        WHERE rec.origin=actor AND rec.batch<=prior
+          AND (rec.tx,rec.digest,rec.state,rec.reason) IS NOT DISTINCT FROM
+              (p.tx,p.digest,p.state,p.reason)
+    ) IS NOT TRUE THEN
+        RAISE EXCEPTION 'delivery prefix differs';
+    END IF;
     IF actor=(SELECT coordinator FROM pgmms.mesh) THEN
         INSERT INTO pgmms.members(member_id,label,state)
         SELECT member_id,label,state FROM jsonb_populate_recordset(NULL::pgmms.members,r->'members')
         ON CONFLICT(member_id) DO NOTHING;
     END IF;
-    SELECT count(*) INTO cursor_pos FROM pgmms.packets WHERE origin=actor;
     FOR item IN SELECT value FROM jsonb_array_elements(r->'packets') LOOP
         packet:=item->'body';
         seq:=(packet->>'batch')::bigint;
+        page_pos:=page_pos+1;
+        IF seq IS DISTINCT FROM page_pos THEN RAISE EXCEPTION 'invalid page order'; END IF;
         IF (packet->>'origin')::uuid IS DISTINCT FROM actor
            OR packet->>'group' IS DISTINCT FROM r->>'group'
            OR pgmms.digest(packet) IS DISTINCT FROM item->>'digest'

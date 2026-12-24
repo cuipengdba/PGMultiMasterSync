@@ -40,6 +40,25 @@ The previous receiver accepted a duplicate even after the stored body lost its e
 
 In two disposable databases on PostgreSQL 18.7, the previous tools reported both directions current after a receipt was reordered or an event list was lost. The updated tools returned 1 and withheld both backlog estimates. The checks distinguish an inconsistent packet from a missing one, omit unverified counts on legacy installations and recover after the evidence is restored. A separate 1,025-packet test detected short and long receipts for an 8,192-event transaction. These are local checks. Test actual rows, archive files and cross-host recovery separately.
 
+## 分页补传与回执丢失
+
+2026-12-25 在禁用外网的 PostgreSQL 18.7 容器中使用三个独立实例。分别用 [v0.9.0 下载包](https://github.com/cuipengdba/PGMultiMasterSync/releases/tag/v0.9.0) 和 [37d5578](https://github.com/cuipengdba/PGMultiMasterSync/commit/37d5578a0a90bb4531bc408dc12f472ccc221182) 复现。故障注入均限于一次性测试库。
+
+A 已有第 1 批，再提交 257 笔事务。B 收到第 2 至 257 批并提交后，脚本丢弃回复。B 上只有这 256 笔新增事务。A 又用一笔事务更新、删除和新增各一行。重试时保存包含第 258、259 批的下一页，暂停在接收前。
+
+测试在同一接收事务内替换 B 保存的第 2 批内容，并重算本地原包和回执摘要。此时两端的批次数相符，B 的原包与回执彼此匹配，但 B 的早期历史已经与发送时不同。上述两个旧程序均应用了两笔后续事务并返回已收到第 259 批。测试核对结果后回滚了整个探针事务。这个实验模拟历史在核对后变化，单纯丢失回复不会导致分叉。
+
+[开发版回归](../../tests/replay.sh)用同样的步骤验证以下结果。
+
+| 场景 | 结果 |
+| --- | --- |
+| B 的第 2 批换成另一份内容，或者删除该批回执，或者倒置第 1 批回执的事件编号 | 三次均在应用后续页前失败。B 仍只有首个完整页 |
+| 历史保持原样，重新执行同步 | 只向 B 发送余下两笔。更新和删除各生效一次 |
+| A 向 C 发送首个完整页时，另一个进程先完成两页 | 两个进程都核对 258 个包。每个事务在 C 只生效一次 |
+| 向 B 依次重放后续页、首个完整页、后续页 | 每次重放后四种摘要均保持不变。最终六向空闲，三端各 260 行、2 个删除标记、267 个事件、261 份回执 |
+
+普通入口和容器内的 `--lab` 入口分别验证。三台独立虚拟机仍需复验。生产恢复步骤见[分页补传与并发重试](../RECOVERY.md#分页补传与并发重试)。
+
 ## 复现
 
 容器回归包含在 `make integration`。跨机验收必须另用三套空的专用实验库。仅在隔离环境执行。为三个不同实例配置服务 `a`、`b`、`c`，每个连接至同名新库并允许查询自身系统标识。将 `PGSERVICEFILE` 和 `PGPASSFILE` 置于工作目录之外。只允许实验账号读取连接文件。以下命令在专用非 root 账号下运行，先将 `SOURCE`、`PGMMS` 和 `CASE_DATABASE` 设为已核对的源码目录、程序绝对路径和实际实验库名。
