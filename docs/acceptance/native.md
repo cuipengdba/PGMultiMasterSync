@@ -40,6 +40,19 @@
 
 [订阅测试](../../tests/subscription.sh)已加入 `make integration`。这项检查只识别本库当前记录的[订阅表映射](https://www.postgresql.org/docs/18/catalog-pg-subscription-rel.html)。不阻止管理员并发改变复制配置，也不能恢复外部路径已经覆盖的数据。
 
+## 提交前刷新订阅
+
+2026-12-25（北京时间）用两个隔离的 PostgreSQL 18.7 实例复测。将接收库默认隔离级别设为 `REPEATABLE READ`。测试脚本等到当前事务查到预期的包数后，才让另一个会话刷新订阅，将 `items` 重新加入映射。测试期间原生订阅只传输 `metrics`。在 [9d2bc36](https://github.com/cuipengdba/PGMultiMasterSync/commit/9d2bc36bcd29b12d1b3f2fd3cf3c90a67d4af5e4) 上，导出和接收两次都返回 0。巡检已有节点告警，但两个方向都显示 `current` 和零积压。
+
+| 刷新时机 | 开发版回滚结果 | 解除映射并重试 |
+| --- | --- | --- |
+| A 已封第 3 个包，尚未提交 | A、B 仍各有 2 个包。A 的本地写入保留 | A 到 B 投递 1 笔 |
+| B 已提交导出，A 已应用第 4 个包，尚未提交 | B 保留 4 个包。A 仍有 3 个包和 3 份回执，未留下第 5 行 | B 到 A 投递 1 笔 |
+
+重试后两端各有 5 行、4 个包和 4 份匹配的回执，双向下一轮均为空闲。独立订阅仍可传输。映射有效或暂停时，巡检在两个方向都报告 `native-replication`，JSON 和 Prometheus 均省略对应积压数。
+
+The test refreshes a built-in subscription in a second session after sealing or applying a packet. The affected transaction rolls back even when the database defaults to repeatable read. After removing the overlap, each retry delivers one transaction. Both peers finish with five rows and four matching receipts. The check cannot exclude a configuration change after the final catalog snapshot. Pause writes and transfers before changing replication settings.
+
 ## 三机 TCP 演练入口
 
 [English](#t12-over-tcp) · [实验实例](../../tests/native-lab.sh) · [本地回归](../../tests/native-rehearsal.sh)

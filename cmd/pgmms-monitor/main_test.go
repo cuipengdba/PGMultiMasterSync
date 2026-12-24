@@ -100,6 +100,30 @@ func TestStates(t *testing.T) {
 	}
 }
 
+func TestNativeReplicationDirections(t *testing.T) {
+	for _, inbound := range []bool{false, true} {
+		a, b, c := fixture(t, "secret-A", 2), fixture(t, "secret-B", 1), fixture(t, "secret-C", 1)
+		for _, s := range []*MonitorSample{&a, &b, &c} {
+			s.Active["secret-C"] = true
+		}
+		a.NoDirect, a.InboundSubscription = inbound, inbound
+		r := evaluate([]observation{{sample: a}, {sample: b}, {sample: c}})
+		if r.OK || len(r.Peers[0].Alerts) != 1 || r.Peers[0].Alerts[0] != "native-replication" ||
+			len(r.Peers[1].Alerts)+len(r.Peers[2].Alerts) != 0 || len(r.Directions) != 6 {
+			t.Fatalf("unexpected replication alerts: %+v", r)
+		}
+		for _, d := range r.Directions {
+			if d.Source == 1 || d.Target == 1 {
+				if d.State != "native-replication" || d.Behind != nil {
+					t.Errorf("reported progress through blocked peer: %+v", d)
+				}
+			} else if d.State != "current" || d.Behind == nil || *d.Behind != 0 {
+				t.Errorf("lost progress between unaffected peers: %+v", d)
+			}
+		}
+	}
+}
+
 func TestRetiredWriter(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string

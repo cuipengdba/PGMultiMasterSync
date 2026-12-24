@@ -2,7 +2,7 @@
 
 [中文](../MONITOR.md) · [Capacity and limits](CAPACITY.md)
 
-The development monitor reports `native-replication` on a peer with a registered table mapped to a built-in logical subscription. Check `inbound_subscription` in the table list from `pgmms status --db @a`. The monitor omits subscription names and connection strings.
+The development monitor reports `native-replication` when a business database contains pgactive or a registered table is a built-in subscription target. If identities match, both directions involving that peer report the same state and omit `missing_deliveries` and the corresponding Prometheus gauge. Other pairs keep their own backlog estimates. Check `inbound_subscription` in the table list from `pgmms status --db @a`. The monitor omits subscription names and connection strings.
 
 The v0.9.0 preview package adds a separate `pgmms-monitor` binary. Put it next to `pgmms` on PATH. Use the same services and database registration role. Both direct and managed groups are supported. No controller token is needed. The monitor never seals, delivers, resolves, migrates or repairs data.
 

@@ -64,6 +64,16 @@ func copyInput(w io.Writer, input []byte) error {
 	return err
 }
 
+// Also protect groups installed before the subscription check. Disabled
+// subscriptions retain their mappings and can resume without another refresh.
+const checkReplication = `    IF EXISTS (SELECT FROM pg_extension WHERE extname='pgactive') THEN
+        RAISE EXCEPTION 'business database contains pgactive';
+    END IF;
+    IF EXISTS (SELECT FROM pgmms.tables t JOIN pg_subscription_rel s ON s.srrelid=t.relid) THEN
+        RAISE EXCEPTION 'registered table is a logical subscription target';
+    END IF;
+`
+
 func guardExchange(sql *bytes.Buffer, action string) error {
 	switch action {
 	case "invite", "snapshot", "baseline", "before", "prove", "hello", "export", "receive", "conflicts", "resolve", "archive_info", "archive", "missing", "rescue", "rebuild", "restore", "migrate", "changes", "upgrade":
@@ -75,15 +85,8 @@ func guardExchange(sql *bytes.Buffer, action string) error {
 				return errors.New("invalid controller identity")
 			}
 			// Fixed action names and a strictly validated UUID/generation only.
-			// Check the current subscription mappings on every exchange, including
-			// groups installed before this guard. Disabled mappings can resume.
-			fmt.Fprintf(sql, `DO $$ BEGIN
-    PERFORM pgmms.authorize('%s','%s');
-    IF EXISTS (SELECT FROM pgmms.tables t JOIN pg_subscription_rel s ON s.srrelid=t.relid) THEN
-        RAISE EXCEPTION 'registered table is a logical subscription target';
-    END IF;
-END $$;
-`, action, control)
+			fmt.Fprintf(sql, "DO $$ BEGIN\n    PERFORM pgmms.authorize('%s','%s');\n", action, control)
+			sql.WriteString(checkReplication + "END $$;\n")
 		}
 	}
 	return nil
@@ -102,6 +105,12 @@ func exchange(ctx context.Context, database, action string, input []byte) (json.
 		sql.WriteString("BEGIN READ ONLY;\n")
 	} else {
 		sql.WriteString("BEGIN;\n")
+	}
+	delivery := action == "export" || action == "receive"
+	if delivery {
+		// The final check needs a fresh catalog snapshot even if this service
+		// defaults to repeatable read. Only this delivery transaction changes.
+		sql.WriteString("SET TRANSACTION ISOLATION LEVEL READ COMMITTED;\n")
 	}
 	sql.WriteString(sessionSettings)
 	if err := guardExchange(&sql, action); err != nil {
@@ -123,6 +132,11 @@ func exchange(ctx context.Context, database, action string, input []byte) (json.
 	}
 	if !bind {
 		sql.Write(src)
+	}
+	if delivery {
+		// A refresh can commit during COPY, sealing or apply. Keep the result
+		// buffered until this separate statement and the commit both succeed.
+		sql.WriteString("\nDO $delivery$ BEGIN\n" + checkReplication + "END $delivery$;\n")
 	}
 	sql.WriteString("\nCOMMIT;\n")
 	cmd := exec.CommandContext(ctx, "psql", arguments(Request{Database: database})...)

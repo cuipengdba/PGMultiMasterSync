@@ -108,8 +108,15 @@ sql publisher 'INSERT INTO metrics VALUES(2)'
 wait_for 'SELECT count(*)=2 FROM metrics'
 reject "$bin" status --db @a
 grep -Eq '"inbound_subscription" *: *true' rejected.out
-reject /opt/pgmms-monitor --peers @a,@b
-grep -q 'native-replication' rejected.out
+check_blocked(){
+    reject /opt/pgmms-monitor --peers @a,@b
+    [[ $(grep -o '"state":"native-replication"' rejected.out |wc -l) == 2 ]]
+    if grep -q 'missing_deliveries' rejected.out; then return 1; fi
+    reject /opt/pgmms-monitor --peers @a,@b --format prometheus
+    [[ $(grep -c '^pgmms_direction_state{.*state="native-replication"} 1$' rejected.out) == 2 ]]
+    if grep -q '^pgmms_missing_deliveries{' rejected.out; then return 1; fi
+}
+check_blocked
 reject "$bin" init --db @a --node A --table public.items
 reject "$bin" invite --db @a
 reject "$bin" join --check --db @c --from @a
@@ -120,6 +127,8 @@ reject "$bin" sync --db @a --peer @b
 reject "$bin" sync --db @b --peer @a
 reject "$bin" run --once --peers @a,@b
 sql receiver 'ALTER SUBSCRIPTION private_feed DISABLE'
+check_blocked
+echo 'PASS T12: active and disabled mappings suppress backlog in JSON and Prometheus'
 reject "$bin" sync --db @a --peer @b
 reject "$bin" status --db @a
 grep -Eq '"inbound_subscription" *: *true' rejected.out
@@ -146,3 +155,74 @@ done
 "$bin" join --verify --db @b --from @a --node B >/dev/null
 /opt/pgmms-monitor --peers @a,@b >/dev/null
 echo 'PASS T12: after removal and refresh, both pending transactions arrived once and unrelated replication continued'
+
+# Commit the mapping from another session after the result SELECT, while
+# the packet and receipt are still tentative in the delivery transaction.
+mkdir late
+cat >late/refresh <<'ADMIN'
+set -euo pipefail
+PGOPTIONS='-c lock_timeout=4s -c statement_timeout=10s' \
+    "$REAL_PSQL" -XqAtw -v ON_ERROR_STOP=1 -d service=receiver \
+    -c 'ALTER SUBSCRIPTION private_feed REFRESH PUBLICATION WITH (copy_data=false)' >/dev/null
+touch "late/$LATE_ACTION.refreshed"
+ADMIN
+cat >late/psql <<'WRAP'
+#!/usr/bin/env bash
+set -euo pipefail
+request=$(cat)
+if [[ $request == *"PERFORM pgmms.authorize('$LATE_ACTION'"* ]]; then
+    # \gset requires one row. Only refresh if the transaction has already
+    # sealed or applied the expected packet.
+    awk -v expected="$LATE_COUNT" '
+        /^DO \$delivery\$ BEGIN$/ || /^COMMIT;$/ {
+            if (!done++) {
+                print "SELECT 1 AS ready WHERE (SELECT count(*) FROM pgmms.packets)=" expected " \\gset"
+                print "\\! bash late/refresh"
+            }
+        }
+        {print}
+    ' <<<"$request" | "$REAL_PSQL" "$@"
+else
+    "$REAL_PSQL" "$@" <<<"$request"
+fi
+WRAP
+chmod 700 late/psql
+sql receiver "ALTER DATABASE postgres SET default_transaction_isolation='repeatable read'"
+[[ $(sql a 'SHOW transaction_isolation') == 'repeatable read' ]]
+sql a 'INSERT INTO items VALUES(4,40)'
+for action in export receive; do
+    if [[ $action == export ]]; then
+        source=a target=b expected=3 at_b=2
+    else
+        sql b 'INSERT INTO items VALUES(5,50)'
+        source=b target=a expected=4 at_b=4
+    fi
+    sql publisher 'ALTER PUBLICATION private_pub ADD TABLE items'
+    PATH="$PWD/late:$PATH" LATE_ACTION=$action LATE_COUNT=$expected \
+        reject "$bin" sync --db "@$source" --peer "@$target"
+    [[ -f late/$action.refreshed ]]
+    grep -Fq "$action on @a failed" rejected.err
+    [[ $(sql a "SELECT EXISTS(SELECT FROM pg_subscription_rel WHERE srrelid='items'::regclass)
+        AND (SELECT count(*) FROM pgmms.packets)=$expected-1
+        AND (SELECT count(*) FROM pgmms.receipts)=$expected-1
+        AND NOT EXISTS(SELECT FROM items WHERE id=5)") == t ]]
+    [[ $(sql b "SELECT count(*) FROM pgmms.packets") == $at_b ]]
+    sql publisher 'ALTER PUBLICATION private_pub DROP TABLE items'
+    refresh
+    "$bin" sync --db "@$source" --peer "@$target" >retry.json
+    [[ $(grep -o '"transactions":1[,}]' retry.json |wc -l) == 1 ]]
+    for n in a b; do
+        [[ $(sql "$n" "SELECT pgmms.receipts_match() AND (SELECT count(*) FROM items)=$expected+1
+            AND (SELECT count(*)=$expected AND bool_and(state='applied') FROM pgmms.packets)") == t ]]
+    done
+    echo "PASS T12: late subscription refresh rolled back $action and retry delivered once"
+done
+"$bin" sync --db @a --peer @b >idle.json
+[[ $(grep -o '"transactions":0[,}]' idle.json |wc -l) == 2 ]]
+for n in a b; do
+    [[ $(sql "$n" "SELECT array_agg(qty ORDER BY id)=ARRAY[11,20,30,40,50] FROM items") == t ]]
+done
+sql publisher 'INSERT INTO metrics VALUES(4)'
+wait_for 'SELECT count(*)=4 FROM metrics'
+/opt/pgmms-monitor --peers @a,@b >/dev/null
+echo 'PASS T12: 5 matching rows, 4 receipts, 2 idle directions and unrelated stream live'

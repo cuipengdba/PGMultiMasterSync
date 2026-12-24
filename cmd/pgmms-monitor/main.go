@@ -70,6 +70,10 @@ type observation struct {
 	err    error
 }
 
+func (s MonitorSample) nativeReplication() bool {
+	return !s.NoDirect || s.InboundSubscription
+}
+
 func inspectPeer(index int, o observation, total int) peer {
 	p := peer{Index: index + 1, Alerts: []string{}}
 	if o.err != nil {
@@ -97,7 +101,7 @@ func inspectPeer(index int, o observation, total int) peer {
 			p.Alerts = append(p.Alerts, name)
 		}
 	}
-	alert(!s.NoDirect || s.InboundSubscription, "native-replication")
+	alert(s.nativeReplication(), "native-replication")
 	alert(!s.IdentityOK || !s.MembershipOK || s.State != "active" || len(s.Active) != total || !s.Active[s.Node] || !s.Active[s.Coordinator], "membership")
 	alert(!s.LayoutOK || !s.MigrationsOK, "schema")
 	alert(!s.HistoryOK || s.Through != s.Spans[s.Node].Count, "history-gap")
@@ -122,6 +126,9 @@ func compare(a, b observation) (string, *int64) {
 		x.Owner != y.Owner || x.Generation != y.Generation ||
 		x.Retired != y.Retired || x.Retirement != y.Retirement {
 		return "identity-mismatch", nil
+	}
+	if x.nativeReplication() || y.nativeReplication() {
+		return "native-replication", nil
 	}
 	if x.Manifest != y.Manifest {
 		return "schema-mismatch", nil

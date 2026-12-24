@@ -12,7 +12,7 @@ pgmms-monitor
 pgmms-monitor --format prometheus
 ```
 
-开发版巡检发现已登记表也是内置逻辑订阅的接收端时，会在对应节点报告 `native-replication`。用 `pgmms status --db @a` 查看受影响表的 `inbound_subscription`，按[部署说明](DEPLOY.md#识别内置逻辑订阅)核对。巡检报告不暴露订阅名称或连接串。
+开发版巡检在业务库发现 pgactive，或发现已登记表也是内置逻辑订阅的接收端时，会在对应节点报告 `native-replication`。身份匹配时，涉及该节点的两个方向也显示此状态，并省略 `missing_deliveries` 和对应的 Prometheus 指标。其他节点之间仍独立计算积压。用 `pgmms status --db @a` 查看受影响表的 `inbound_subscription`，按[部署说明](DEPLOY.md#识别内置逻辑订阅)核对。巡检报告不暴露订阅名称或连接串。
 
 默认服务顺序为 `@a,@b,@c`，可用 `--peers` 覆盖。列出全部活动成员。只接受简单库名或服务名。若已启用归档，在归档所在的控制机上以同一账号设置 `PGMMS_ARCHIVE`，漏配时输出 `disabled`，不检查归档。默认数据库采样超时 15 秒，最多并发 4 个连接，可用 `--timeout 30s` 调整时间。
 
