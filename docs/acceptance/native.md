@@ -53,6 +53,18 @@
 
 The test refreshes a built-in subscription in a second session after sealing or applying a packet. The affected transaction rolls back even when the database defaults to repeatable read. After removing the overlap, each retry delivers one transaction. Both peers finish with five rows and four matching receipts. The check cannot exclude a configuration change after the final catalog snapshot. Pause writes and transfers before changing replication settings.
 
+## 业务库新增 pgactive 后的巡检
+
+2026-12-25（北京时间）在 [9483ad1](https://github.com/cuipengdba/PGMultiMasterSync/commit/9483ad1513b7b7ee4ce4d9d7641397869233bddf) 上，给已登记的业务库安装 pgactive 2.1.10，未让它入组。导出和接收都按预期回滚。`status` 已能识别扩展，巡检却显示 `query-failed` 和两个 `unknown`。原因是巡检还会读取传输用的表结构摘要，生成摘要的函数拒绝在此类业务库中执行。
+
+开发版巡检在同一只读快照中跳过该库的传输摘要，保留节点统计和告警。`make native-test` 的套接字用例验证两端仍可读，两个方向都显示 `native-replication`，没有积压估计。移除实验扩展并同步后，巡检恢复正常。另在默认隔离级别为 `SERIALIZABLE` 的实验库中，分别在封包和应用后安装扩展，确认回滚、告警、重试和两端最终 5 行及 4 份回执。
+
+首轮套接字测试中，B 未在 150 次轮询内确认脱离，脚本在移除扩展前停止。原因未确定。补充超时诊断后，在空实例上单独重跑通过。测试仍要求每端确认脱离，保留原轮询次数，不强制移除。
+
+The first socket run stopped when B did not confirm detachment within 150 polls. A fresh isolated run passed with the same limit and additional timeout diagnostics. The cause of the initial timeout remains undetermined.
+
+The monitor used to lose the pgactive alert when a transfer-only function rejected the business database. The socket case in `make native-test` verifies that stats remain readable, both directions report `native-replication` without backlog estimates, and monitoring recovers after cutover.
+
 ## 三机 TCP 演练入口
 
 [English](#t12-over-tcp) · [实验实例](../../tests/native-lab.sh) · [本地回归](../../tests/native-rehearsal.sh)

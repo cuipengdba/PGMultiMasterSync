@@ -14,7 +14,10 @@ WITH pending AS (
 SELECT json_build_object(
     'group',group_id,'coordinator',coordinator,'owner',coalesce(owner_id::text,''),
     'retired',retired_id,'retirement',retirement,
-    'manifest',pgmms.transfer_digest(),'through',next_batch-1,
+    -- transfer_digest() rejects a database containing pgactive. Preserve
+    -- the status alert and counts without invoking the transfer guard.
+    'manifest',CASE WHEN :'no_direct_pgactive'::boolean THEN pgmms.transfer_digest() END,
+    'through',next_batch-1,
     'active',coalesce((SELECT json_object_agg(member_id::text,true)
                        FROM pgmms.members WHERE state='active'),'{}'::json),
     'spans',coalesce((SELECT json_object_agg(origin::text,json_build_object(

@@ -100,6 +100,20 @@ func TestStates(t *testing.T) {
 	}
 }
 
+func TestBlockedManifest(t *testing.T) {
+	for _, clear := range []bool{false, true} {
+		data := fmt.Sprintf(`{"node_id":"test","no_direct_pgactive":%t}
+{"group":"g","coordinator":"test","active":{},"manifest":null,"spans":{},"storagebytes":1}`, clear)
+		s, err := decodeMonitor([]byte(data))
+		if clear && err == nil {
+			t.Fatal("accepted missing manifest without pgactive")
+		}
+		if !clear && (err != nil || !s.nativeReplication()) {
+			t.Fatalf("lost pgactive alert: %v", err)
+		}
+	}
+}
+
 func TestNativeReplicationDirections(t *testing.T) {
 	for _, inbound := range []bool{false, true} {
 		a, b, c := fixture(t, "secret-A", 2), fixture(t, "secret-B", 1), fixture(t, "secret-C", 1)

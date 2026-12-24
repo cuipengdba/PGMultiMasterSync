@@ -85,12 +85,15 @@ membership-test:
 PGMMS_SCENARIO ?= wal
 managed-upgrade-test: override PGMMS_SCENARIO = upgrade
 managed-upgrade-test: PGMMS_UPGRADE_INPUT = --mount "type=bind,source=$(abspath $(PREVIOUS_PACKAGE)),target=/input/previous.tgz,readonly"
+native-test: PGMMS_NATIVE_MONITOR = --mount "type=bind,source=$(CURDIR)/bin/pgmms-monitor-linux-amd64,target=/opt/pgmms-monitor,readonly"
 relay-test managed-test managed-upgrade-test native-test timeout-test timeout-reference:
 	$(if $(filter managed-upgrade-test,$@),test -n "$(PREVIOUS_PACKAGE)" && test -f "$(PREVIOUS_PACKAGE)")
 	test -n "$(PGACTIVE_BUNDLE)" && test -f "$(PGACTIVE_BUNDLE)"
 	mkdir -p bin
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms-linux-amd64 ./cmd/pgmms
+	$(if $(filter native-test,$@),GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms-monitor-linux-amd64 ./cmd/pgmms-monitor)
 	docker run --rm --platform linux/amd64 --network none --shm-size=256m \
+	  $(if $(filter native-test,$@),$(PGMMS_NATIVE_MONITOR)) \
 	  $(if $(filter catchup,$(PGMMS_SCENARIO)),--cpus=3 --memory=3000m --pids-limit=540) \
 	  --env PGMMS_SCENARIO=$(PGMMS_SCENARIO) $(if $(filter managed-upgrade-test,$@),$(PGMMS_UPGRADE_INPUT)) \
 	  --tmpfs /tmp:rw,exec,size=2800m,mode=1777 \

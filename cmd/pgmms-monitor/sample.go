@@ -86,7 +86,7 @@ func decodeMonitor(data []byte) (MonitorSample, error) {
 	var sample MonitorSample
 	if dec.Decode(&sample) != nil || dec.Decode(&sample) != nil || dec.Decode(new(any)) != io.EOF ||
 		sample.Node == "" || sample.Group == "" || sample.Coordinator == "" ||
-		sample.Manifest == "" || sample.Active == nil || sample.Spans == nil ||
+		(sample.NoDirect && sample.Manifest == "") || sample.Active == nil || sample.Spans == nil ||
 		sample.StorageBytes <= 0 || sample.Unsealed < 0 || sample.OldestSeconds < 0 ||
 		sample.Through < 0 || sample.Invalid != nil && *sample.Invalid < 0 {
 		return MonitorSample{}, errors.New("invalid monitoring response")

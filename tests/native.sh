@@ -146,7 +146,10 @@ for n in b a; do
         if [[ $state == k ]]; then break; fi
         sleep .2
     done
-    [[ $state == k ]]
+    if [[ $state != k ]]; then
+        echo "T12: $n did not confirm detach after $k polls, stopping before removal" >&2
+        exit 1
+    fi
     sql "$n" 'SELECT pgactive.pgactive_remove()'
     [[ $(sql "$n" "SELECT NOT EXISTS (SELECT FROM pg_replication_slots WHERE plugin='pgactive')
         AND NOT EXISTS (SELECT FROM pg_replication_origin)
@@ -194,6 +197,16 @@ rc=0
 "$bin" status --db @new_b >blocked.json || rc=$?
 [[ $rc == 1 ]]
 grep -Eq '"no_direct_pgactive" *: *false' blocked.json
+if ! $tcp; then
+    # Reading the transfer manifest directly would mask this specific
+    # alert as a failed query. The two peers still have readable stats.
+    rc=0
+    /opt/pgmms-monitor --peers @a,@new_b >monitor.json || rc=$?
+    [[ $rc == 1 && $(grep -o '"readable":true' monitor.json |wc -l) == 2 ]]
+    [[ $(grep -o '"state":"native-replication"' monitor.json |wc -l) == 2 ]]
+    if grep -Eq 'query-failed|missing_deliveries' monitor.json; then exit 1; fi
+    echo 'PASS T12: pgactive alert preserved both readable peers and blocked both directions'
+fi
 for left in a new_b; do
     if [[ $left == a ]]; then right=new_b; else right=a; fi
     rc=0
@@ -204,6 +217,7 @@ for left in a new_b; do
 done
 sql new_b 'DROP EXTENSION pgactive'
 exchange @new_b @a
+if ! $tcp; then /opt/pgmms-monitor --peers @a,@new_b >/dev/null; fi
 idle=$("$bin" sync --db @a --peer @new_b)
 [[ $(grep -o '"transactions":0' <<<"$idle" | wc -l) == 2 ]]
 same=''
