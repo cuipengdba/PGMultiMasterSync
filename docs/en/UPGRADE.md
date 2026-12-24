@@ -4,6 +4,8 @@
 
 The three-VM rehearsal covered v0.8.0 to a v0.9 development build. Separate container tests upgraded from each of v0.8.0 and v0.9.0 to `1.0.0-dev`, rolled back and upgraded again. All tests used PostgreSQL 18.7 and pgactive 2.1.10 with the original group schema. The candidate still needs its own cross-host test.
 
+When using an archive, the development binary can [verify the existing files](ARCHIVE.md#verify-an-archive-without-writes) on each member before and after the switch. Run `pgmms archive --verify --db @a` for A. Review `missing_files`, `invalid_files` and `history_ok`. If only `unsealed` prevents a clean result, preserve the local commits and check again after delivery resumes.
+
 1. Preserve both complete program directories, tested backups, the original archive, service settings and controller state. Record node and group IDs, pinned transport IDs, generation and any pending transactions. Keep credentials private.
 2. Stop scheduling and confirm that only one process can run. Keep the same account, services, archive and state directory. The test switches between separate invocations of `managed.sh once` while the three transport instances remain up.
 3. Select the new binary using `PGMMS`. Re-register each tracked table on its original node with `init`. Use the new controller scripts. Submit one test transaction per writer, check all six pgactive deliveries and require a subsequent idle round. Compare data, versions, packets, receipts and identity files.

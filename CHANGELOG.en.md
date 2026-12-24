@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Added [`pgmms archive --verify --db @a`](docs/en/ARCHIVE.md#verify-an-archive-without-writes) for read-only checks before recovery. The report distinguishes missing database packets, missing files and receipt mismatches.
+
 - Fixed false healthy reports for damaged packets and reordered receipts. [Read-only checks](docs/en/MONITOR.md#check-local-packets) now report `invalid_packets` separately from missing packets.
 
 - Receivers can [export individual transactions](docs/en/SYNC.md#export-a-multi-party-or-multi-row-conflict) for multi-party and multi-row conflicts. Fixed a bug that allowed export or resolution with incorrect event IDs in a receipt.

@@ -38,6 +38,18 @@ else
     done
 fi
 run(){ "$bin" run --once --peers @a,@b,@c >report.json; }
+# Check the complete public report, including the distinction between a
+# missing local packet and a missing archive file. Keep the DB read-only.
+verify_vault(){
+    local node=$1 receipts=$2 missing=$3 invalid=$4 gaps=$5 bad=$6 pending=$7
+    local rc=0 ok=true history=true expected=0
+    if ((gaps+bad)); then history=false; fi
+    if ((missing+invalid+gaps+bad)) || [[ $pending == true ]]; then ok=false; expected=1; fi
+    PGOPTIONS='-c default_transaction_read_only=on' "$bin" archive --db "@$node" --verify >report.json 2>rejected.log || rc=$?
+    [[ $rc == "$expected" && ! -s rejected.log ]]
+    printf '{"ok":%s,"receipts":%d,"verified":%d,"missing_files":%d,"invalid_files":%d,"history_ok":%s,"missing_packets":%d,"invalid_packets":%d,"unsealed":%s}\n' \
+        "$ok" "$receipts" "$((receipts-missing-invalid))" "$missing" "$invalid" "$history" "$gaps" "$bad" "$pending" | cmp -s - report.json
+}
 state(){
     sql "$1" "SELECT count(*),pgmms.digest(jsonb_agg(to_jsonb(i) ORDER BY id)),
         (SELECT count(*) FROM pgmms.packets),
@@ -94,9 +106,18 @@ if [[ -n ${PGMMS_PREVIOUS:-} ]];then
 fi
 equal initial
 check a "SELECT count(*)=35 FROM pgmms.receipts"
+verify_vault a 35 35 0 0 0 false
+[[ -z $(find vault -mindepth 1 -print -quit) ]]
 sql a "UPDATE items SET note=repeat('private-field',10000) WHERE id=1"
 "$bin" archive --db @a >report.json
 grep -q '"verified":35,"restored":0,"unsealed":true' report.json
+pending=$(identity a)
+verify_vault a 35 0 0 0 0 true
+[[ $(identity a) == "$pending" ]]
+PGMMS_ARCHIVE="$PWD/absent" "$bin" archive --verify --db @b --dir "$PWD/vault" >report.json
+grep -q '"verified":35' report.json
+[[ ! -e absent ]]
+echo 'PASS T02: read-only verification counted missing files and unsealed work without backfill or sealing'
 [[ $(find vault -name '*.pgmms' |wc -l) == 35 ]]
 "$bin" archive --db @b --dir "$PGMMS_ARCHIVE" >report.json
 grep -q '"verified":35,"restored":0,"unsealed":false' report.json
@@ -133,6 +154,10 @@ id=$("$bin" conflicts --db @a |grep -oE '"id": *"[a-f0-9]{64}"' |cut -d'"' -f4)
 "$bin" resolve --db @a --conflict "$id" --keep B >/dev/null
 run
 equal decision
+# Includes the decision with zero events and the original 130 kB field.
+verify_vault a 41 0 0 0 0 false
+verify_vault c 41 0 0 0 0 false
+echo 'PASS T02: all 41 archived transactions verified against two independent receipt sets'
 echo 'PASS: both peer and archive recovery preserved the receiver conflict before resolution'
 
 # Damage a body without changing its digest in the donor. A valid local
@@ -183,16 +208,24 @@ reject "$bin" status --db @a
 grep -Eq '"missing_packets" *: *3' rejected.log
 grep -Eq '"history_ok" *: *false' rejected.log
 damaged=$(state a)
+verify_vault a 41 0 0 3 0 false
+[[ $(state a) == "$damaged" && $(identity a) == "$ia" ]]
 mv "vault/$digest.pgmms" kept
+verify_vault a 41 1 0 3 0 false
+[[ ! -e vault/$digest.pgmms && $(state a) == "$damaged" ]]
 reject "$bin" sync --db @a --peer @b
 [[ $(state a) == "$damaged" ]]
 printf 'private-broken' >"vault/$digest.pgmms"
+verify_vault a 41 0 1 3 0 false
 reject run
 grep -q '"reason":"archive-unavailable"' report.json
 if grep -q 'private-' report.json;then exit 1;fi
 [[ $(state a) == "$damaged" && $(cat "vault/$digest.pgmms") == private-broken ]]
 rm "vault/$digest.pgmms"
 ln -s ../kept "vault/$digest.pgmms"
+verify_vault a 41 0 1 3 0 false
+[[ -L vault/$digest.pgmms && $(state a) == "$damaged" ]]
+echo 'PASS T02: read-only verification separated three database gaps from absent, damaged and redirected files'
 reject "$bin" archive --db @a
 [[ $(state a) == "$damaged" ]]
 unlink "vault/$digest.pgmms"
@@ -238,6 +271,13 @@ echo 'PASS: run repaired history before sealing new writes, all three nodes reac
 if [[ ${1:-} != --lab ]]; then
     # Exercise the business-side fence in standard CI without a pgactive
     # build. The full controller tests use real, isolated relay clusters.
+    # Mutate only disposable container receipts. Archive content stays exact.
+    sql a "UPDATE pgmms.receipts SET event_ids=ARRAY[0]::bigint[] WHERE digest='$head'"
+    verify_vault a 43 0 1 0 1 false
+    sql a "UPDATE pgmms.receipts r SET event_ids=pgmms.packet_event_ids(p.body)
+           FROM pgmms.packets p WHERE (r.origin,r.batch)=(p.origin,p.batch) AND p.digest='$head'"
+    verify_vault a 43 0 0 0 0 false
+    echo 'PASS T02: an intact file failed verification against inconsistent event positions'
     owner=$(sql a 'SELECT gen_random_uuid()')
     for n in a b c; do
         sql "$n" "UPDATE pgmms.controller SET owner_id='$owner',member_id=node_id,
@@ -247,13 +287,18 @@ if [[ ${1:-} != --lab ]]; then
     reject "$bin" sync --db @a --peer @c
     PGMMS_CONTROL="$owner/1" reject "$bin" sync --db @a --peer @c
     "$bin" archive --db @a |grep -q '"verified":43'
+    verify_vault a 43 0 0 0 0 false
     PGMMS_CONTROL="$owner/2" run
     sql a 'CREATE DATABASE duplicate TEMPLATE c'
     PGMMS_CONTROL="$owner/2" reject "$bin" sync --db @a --peer duplicate
+    reject "$bin" archive --verify --db duplicate
+    if grep -Eq 'private-|duplicate|[0-9a-f]{64}|"verified"' rejected.log; then exit 1; fi
     reject "$bin" status --db duplicate
     grep -q '"identity_ok": false' rejected.log
     sql c "UPDATE pgmms.members SET state='retired' WHERE member_id=(SELECT node_id FROM pgmms.node)"
     PGMMS_CONTROL="$owner/2" reject "$bin" sync --db @a --peer @c
+    reject "$bin" archive --verify --db @c
+    if grep -Eq 'private-|@c|[0-9a-f]{64}|"verified"' rejected.log; then exit 1; fi
     reject "$bin" status --db @c
     grep -q '"local_state": "retired"' rejected.log
     echo 'PASS: controller generation, archive access, database clone and retired member checks'

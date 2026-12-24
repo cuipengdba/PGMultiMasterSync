@@ -63,6 +63,31 @@ func copyInput(w io.Writer, input []byte) error {
 	return err
 }
 
+func guardExchange(sql *bytes.Buffer, action string) error {
+	switch action {
+	case "invite", "snapshot", "baseline", "before", "prove", "hello", "export", "receive", "conflicts", "resolve", "archive_info", "archive", "missing", "rescue", "rebuild", "restore", "migrate", "changes", "upgrade":
+		// Refuse old handlers before redeeming an invitation or moving data.
+		sql.WriteString("SELECT barrier, edits FROM pgmms.versions,pgmms.receipts LIMIT 0;\n")
+		if action != "conflicts" {
+			control := os.Getenv("PGMMS_CONTROL")
+			if control != "" && !controlID.MatchString(control) {
+				return errors.New("invalid controller identity")
+			}
+			// Fixed action names and a strictly validated UUID/generation only.
+			// Check the current subscription mappings on every exchange, including
+			// groups installed before this guard. Disabled mappings can resume.
+			fmt.Fprintf(sql, `DO $$ BEGIN
+    PERFORM pgmms.authorize('%s','%s');
+    IF EXISTS (SELECT FROM pgmms.tables t JOIN pg_subscription_rel s ON s.srrelid=t.relid) THEN
+        RAISE EXCEPTION 'registered table is a logical subscription target';
+    END IF;
+END $$;
+`, action, control)
+		}
+	}
+	return nil
+}
+
 func exchange(ctx context.Context, database, action string, input []byte) (json.RawMessage, error) {
 	src, err := script(action)
 	if err != nil {
@@ -78,26 +103,8 @@ func exchange(ctx context.Context, database, action string, input []byte) (json.
 		sql.WriteString("BEGIN;\n")
 	}
 	sql.WriteString(sessionSettings)
-	switch action {
-	case "invite", "snapshot", "baseline", "before", "prove", "hello", "export", "receive", "conflicts", "resolve", "archive_info", "archive", "missing", "rescue", "rebuild", "restore", "migrate", "changes", "upgrade":
-		// Refuse old handlers before redeeming an invitation or moving data.
-		sql.WriteString("SELECT barrier, edits FROM pgmms.versions,pgmms.receipts LIMIT 0;\n")
-		if action != "conflicts" {
-			control := os.Getenv("PGMMS_CONTROL")
-			if control != "" && !controlID.MatchString(control) {
-				return nil, errors.New("invalid controller identity")
-			}
-			// Fixed action names and a strictly validated UUID/generation only.
-			// Check the current subscription mappings on every exchange, including
-			// groups installed before this guard. Disabled mappings can resume.
-			fmt.Fprintf(&sql, `DO $$ BEGIN
-    PERFORM pgmms.authorize('%s','%s');
-    IF EXISTS (SELECT FROM pgmms.tables t JOIN pg_subscription_rel s ON s.srrelid=t.relid) THEN
-        RAISE EXCEPTION 'registered table is a logical subscription target';
-    END IF;
-END $$;
-`, action, control)
-		}
+	if err := guardExchange(&sql, action); err != nil {
+		return nil, err
 	}
 	if bind {
 		// Read-only inventories and relay polls take a single bound parameter.

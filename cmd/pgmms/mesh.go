@@ -33,9 +33,17 @@ func network(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		f.StringVar(&peer, "peer", "", "peer database")
 	} else if args[0] == "archive" {
 		f.BoolVar(&space, "space", false, "report archive filesystem headroom without connecting to a database")
+		// Never fall through to the writing command on an explicit false value.
+		f.BoolFunc("verify", "check sealed receipts and files without recovery or writes", func(value string) error {
+			if value != "true" {
+				return fmt.Errorf("use --verify without a value")
+			}
+			verify = true
+			return nil
+		})
 		f.StringVar(&directory, "dir", os.Getenv("PGMMS_ARCHIVE"), "private archive directory")
 	}
-	if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || (!space && !endpoint(*local)) || (space && *local != "") ||
+	if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || (!space && !endpoint(*local)) || (space && (*local != "" || verify)) ||
 		((args[0] == "join" || args[0] == "sync") && (!endpoint(peer) || peer == *local)) ||
 		(args[0] == "archive" && !filepath.IsAbs(directory)) || (args[0] == "join" && !check && !nodeName.MatchString(label)) ||
 		(check && (verify || label != "")) {
@@ -58,6 +66,17 @@ func network(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 				return 1
 			}
 			if json.NewEncoder(stdout).Encode(report) != nil || report.Level == "protected" {
+				return 1
+			}
+			return 0
+		}
+		if verify {
+			report, err := db.VerifyArchive(ctx, *local, directory)
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			if json.NewEncoder(stdout).Encode(report) != nil || !report.OK {
 				return 1
 			}
 			return 0

@@ -46,12 +46,9 @@ type MonitorSample struct {
 var monitorSQL []byte
 
 func ReadMonitorSample(ctx context.Context, database string) (MonitorSample, error) {
-	// Splice both SELECTs into the same read-only snapshot. Refuse a changed
-	// transaction boundary rather than accidentally polling in autocommit.
-	status := query.Status
-	body, ok := bytes.CutSuffix(bytes.TrimSpace(status), []byte("COMMIT;"))
-	if !ok || !bytes.HasPrefix(body, []byte("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;")) {
-		return MonitorSample{}, errors.New("unexpected status transaction")
+	body, err := query.OpenStatus()
+	if err != nil {
+		return MonitorSample{}, err
 	}
 	data, err := queryMonitor(ctx, database, io.MultiReader(bytes.NewReader(body), bytes.NewReader(monitorSQL)))
 	if err != nil {

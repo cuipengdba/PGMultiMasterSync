@@ -4,6 +4,28 @@
 
 Version 0.5.0 can save each sealed packet before delivery. If a database later loses a packet but retains its local receipt, the next sync can restore that packet without replaying the business transaction.
 
+## Verify an archive without writes
+
+In the development build, use the service account and `PGMMS_ARCHIVE` to inspect existing files before recovery, an upgrade or a storage change. Use `--dir` to check a separate copy.
+
+```bash
+pgmms archive --verify --db @a
+```
+
+The command takes one read-only database snapshot. For every local receipt it checks the file permissions, digest of the exact bytes, group, origin, batch, transaction ID and event order. A receipt can identify the expected file even when the local packet is missing. Verification never creates files, seals writes or repairs history. Omitting `--verify` runs the usual backfill and recovery workflow.
+
+```json
+{"ok":false,"receipts":41,"verified":41,"missing_files":0,"invalid_files":0,"history_ok":false,"missing_packets":3,"invalid_packets":0,"unsealed":false}
+```
+
+Here all 41 files match their receipts, but the database is missing three packets. Preserve the evidence and check the [recovery conditions](RECOVERY.md). Never edit receipts or counters by hand.
+
+- `missing_files` counts absent files. `invalid_files` counts files that cannot be read safely or do not match the receipt. Check the mount, permissions and trusted copies.
+- `history_ok`, `missing_packets` and `invalid_packets` come from the [local history check](MONITOR.md#check-local-packets). `unsealed` indicates a local commit with neither a packet nor a receipt.
+- Exit 0 requires intact local history, full coverage of the receipts and no unsealed writes. Problems return 1. Connection, directory or authorization failures, incomplete input and the five-minute timeout suppress partial reports. Invalid arguments return 2.
+
+Check every member. For a final audit pause writes, wait for delivery and keep the directory stable. Database and file reads are separate operations. This check does not cover extra files, transactions with no surviving evidence, physical backups, row equality or conflict settlement.
+
 ## Archive disk monitoring and protection
 
 In the v0.9.0 preview build, run `pgmms archive --space` as the controller account with its usual `PGMMS_ARCHIVE` or pass `--dir`. It checks the archive filesystem without connecting to PostgreSQL or creating files. Poll the JSON fields `level`, `used_percent`, `available_bytes` and `total_bytes`.

@@ -15,6 +15,21 @@ select_version(){
     [[ $("$PGMMS" version) == "pgmms $3" ]]
     preserved
 }
+# The held writer transactions must stay outside the sealed archive until
+# rollback. The check must work without controller credentials or writes.
+verify_archive(){
+    local packets=$1 pending=$2 n rc expected=0
+    [[ $PGMMS == "$candidate" ]]
+    if [[ $pending == true ]]; then expected=1; fi
+    for n in a b c; do
+        rc=0
+        PGOPTIONS='-c default_transaction_read_only=on' "$PGMMS" archive --verify --db "@$n" >archive-check.json || rc=$?
+        [[ $rc == "$expected" ]]
+        grep -Fq "\"receipts\":$packets,\"verified\":$packets,\"missing_files\":0,\"invalid_files\":0," archive-check.json
+        grep -Fq "\"history_ok\":true,\"missing_packets\":0,\"invalid_packets\":0,\"unsealed\":$pending" archive-check.json
+    done
+    echo "PASS: managed archive verified against all writers packets=$packets unsealed=$pending"
+}
 write_three(){
     local n offset=$1
     for n in a b c; do
@@ -97,6 +112,7 @@ assert_same '1=a,2=b,3=c,4=remove'
 write_three 10
 rows='1=a,2=b,3=c,4=remove,11=a,12=b,13=c'
 delivered upgrade 6 "$rows"
+verify_archive 6 false
 sha256sum vault/*.pgmms >upgraded.sha
 
 # Reject one candidate round with a missing archive volume. Leave every
@@ -108,6 +124,7 @@ sql c "BEGIN; UPDATE items SET note='changed' WHERE id=3; DELETE FROM items WHER
 rc=0
 PGMMS_ARCHIVE="$root/absent" once >failed.json 2>failed.log || rc=$?
 [[ $rc == 1 && ! -e absent && $(grep -o '"reason":"archive-unavailable"' failed.json |wc -l) == 3 ]]
+verify_archive 6 true
 declare -A pending
 for n in a b c; do
     [[ $(sql "$n" "SELECT count(*)=CASE WHEN '$n'='c' THEN 7 ELSE 8 END
@@ -134,6 +151,7 @@ select_version "$candidate" "$candidate_manager" "$candidate_version"
 write_three 40
 rows+=',41=a,42=b,43=c'
 delivered re-upgrade 15 "$rows"
+verify_archive 15 false
 sha256sum -c --status upgraded.sha
 echo 'PASS: rollback preserved all three pending transactions, event order and the delete tombstone'
 echo 'PASS: managed upgrade, failed round, rollback and re-upgrade preserved controller binding and generation'
