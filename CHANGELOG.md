@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- 增加[三节点积压追赶测试](docs/acceptance/catchup.md)，记录每个方向的投递份数、恢复期间写入、追平时间和归档大小。
+
 - 新退役任务自动保留批次数和回执摘要。两端丢失相同历史时控制器会暂停投递，支持 [`verify-retirement` 只读核对](docs/MEMBERSHIP.md#退役后的历史核对)。仍需回退旧版的组请[推迟人工退役](docs/UPGRADE.md#切换前)。
 
 - 修复[人工退役](docs/MEMBERSHIP.md#退役后的历史核对)后一端丢失退役节点的末包和回执时仍会继续投递的问题。[巡检](docs/MONITOR.md#退役后巡检)会核对退役任务和历史摘要，`status` 新增 `membership_ok`。

@@ -91,6 +91,7 @@ relay-test managed-test managed-upgrade-test native-test timeout-test timeout-re
 	mkdir -p bin
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -o bin/pgmms-linux-amd64 ./cmd/pgmms
 	docker run --rm --platform linux/amd64 --network none --shm-size=256m \
+	  $(if $(filter catchup,$(PGMMS_SCENARIO)),--cpus=3 --memory=3000m --pids-limit=540) \
 	  --env PGMMS_SCENARIO=$(PGMMS_SCENARIO) $(if $(filter managed-upgrade-test,$@),$(PGMMS_UPGRADE_INPUT)) \
 	  --tmpfs /tmp:rw,exec,size=2800m,mode=1777 \
 	  --mount "type=bind,source=$(CURDIR)/bin/pgmms-linux-amd64,target=/opt/pgmms,readonly" \

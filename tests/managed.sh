@@ -21,7 +21,7 @@ if [[ $scenario == daemon ]];then
     scenario=compound
     source "$test_dir/daemon.sh"
 fi
-[[ $scenario =~ ^(wal|retire|unknown|clone|ddl|compound|upgrade)$ ]]
+[[ $scenario =~ ^(wal|retire|unknown|clone|ddl|compound|upgrade|catchup)$ ]]
 lab=false
 resume=false
 if [[ ${1:-} == --lab ]]; then
@@ -79,7 +79,7 @@ if [[ $scenario == upgrade ]]; then
     echo "upgrading from $previous_version to $candidate_version"
 fi
 if [[ -n ${PGMMS_BASELINE:-} ]]; then
-    [[ $lab == false && $PGMMS_BASELINE == /tmp/v050 ]]
+    [[ $lab == false && $scenario != catchup && $PGMMS_BASELINE == /tmp/v050 ]]
     candidate=$PGMMS
     candidate_manager=$manager
     PGMMS=$PGMMS_BASELINE/pgmms
@@ -95,6 +95,25 @@ relay(){ psql -XqAtw -v ON_ERROR_STOP=1 -h "$base/g$1" -p "$2" -d postgres -c "$
 start(){ pg_ctl -D "$1" -l "$1.log" -w -t 240 start >/dev/null; }
 stop(){ pg_ctl -D "$1" -m fast -w -t 240 stop >/dev/null; }
 reject(){ if "$@" >/dev/null 2>&1; then echo 'expected failure'; exit 1; fi; }
+
+# Use only on a single controller invocation. C stays available for writes.
+prepare_offline_c(){
+    [[ $PWD == "$root" && -O $root && ! -e offline ]]
+    mkdir -m700 offline
+    cat >offline/psql <<'SH'
+#!/usr/bin/env bash
+set -eu
+export PATH=${PATH#*:}
+if [[ " $* " == *' -d service=c '* ]]; then
+    rc=0
+    env -i PATH="$PATH" psql -XqAtw -h "$PWD/offline" -d postgres -c 'SELECT 1' || rc=$?
+    echo "$rc" >offline/connection
+    exit "$rc"
+fi
+exec psql "$@"
+SH
+    chmod 700 offline/psql
+}
 
 # Exercise only an identified, retired relay in this test's private root.
 # A stopped postmaster or a missing socket must not count as a rejection.
@@ -209,6 +228,10 @@ assert_same '1=a,2=b,3=c,4=remove'
 [[ $(find vault -name '*.pgmms' |wc -l) == 3 ]]
 [[ $(grep -o '"archived":1' <<<"$report" |wc -l) == 6 ]]
 echo 'PASS: protected business directories, exclusive controller, pinned services and six directions'
+if [[ $scenario == catchup ]]; then
+    source "$test_dir/managed-catchup.sh"
+    exit 0
+fi
 if [[ $scenario == upgrade ]]; then
     source "$test_dir/managed-upgrade.sh"
     exit 0

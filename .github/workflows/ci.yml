@@ -17,6 +17,8 @@ jobs:
       - run: |
           bash -n deploy/pgactive/managed.sh
           bash -n tests/managed.sh
+          bash -n tests/managed-catchup.sh
+          bash -n tests/check-routes.sh
           bash -n tests/managed-damage.sh
           bash -n tests/membership.sh
           bash -n tests/membership-clone.sh

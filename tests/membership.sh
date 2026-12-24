@@ -89,22 +89,7 @@ case $PGMMS_SCENARIO in
         }
         check_detached initial
 
-        # Route just the controller's check of C to a private empty socket
-        # directory. The business server stays up for independent assertions.
-        mkdir -m700 offline
-        cat >offline/psql <<'SH'
-#!/usr/bin/env bash
-set -eu
-export PATH=${PATH#*:}
-if [[ " $* " == *' -d service=c '* ]]; then
-    rc=0
-    env -i PATH="$PATH" psql -XqAtw -h "$PWD/offline" -d postgres -c 'SELECT 1' || rc=$?
-    echo "$rc" >offline/connection
-    exit "$rc"
-fi
-exec psql "$@"
-SH
-        chmod 700 offline/psql
+        prepare_offline_c
         check_detached unreachable
         [[ $(cat offline/connection) == 2 ]]
         bash "$manager" stop "$base"

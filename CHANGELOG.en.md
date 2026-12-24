@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Add a [three-writer catch-up test](docs/en/CAPACITY.md#catch-up-with-writes) with per-direction delivery checks, writes during recovery, timing and archive sizes.
+
 - Record the batch count and receipt digest for new retirements. The controller stops on identical losses and supports [read-only verification](docs/en/MEMBERSHIP.md#retired-writer-history). [Defer retirement](docs/en/UPGRADE.md) while rollback to an older controller is required.
 
 - Pause both directions when survivors disagree on [retirement](docs/en/MEMBERSHIP.md#retired-writer-history) or the retired writer's history. The [monitor](docs/en/MONITOR.md#monitor-after-retirement) now compares both copies and `status` reports `membership_ok`.
