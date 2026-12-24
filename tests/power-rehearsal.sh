@@ -31,16 +31,37 @@ for n in a b c;do
     createdb -p "$port" "$CASE_DATABASE"
     port=$((port+1))
 done
-bash /tests/power.sh --lab &
+args=(--lab)
+if [[ $# == 1 && $1 == --repeat ]]; then
+    export POWER_VOLUME=/power
+    args+=(--repeat)
+else
+    [[ $# == 0 ]]
+fi
+bash /tests/power.sh "${args[@]}" &
 pid=$!
-until [[ -s armed ]];do kill -0 "$pid";sleep 1;done
-[[ $(psql -XqAtw -d service=c -c 'SELECT system_identifier FROM pg_control_system()') == "$(cat armed)" ]]
-pg_ctl -D c -m immediate -w stop >/dev/null
-until [[ -f offline ]];do kill -0 "$pid";sleep 1;done
-start c
-grep -q 'automatic recovery in progress' c.log
+interrupt(){
+    local suffix=$1
+    until [[ -s armed$suffix ]]; do kill -0 "$pid"; sleep 1; done
+    [[ $(psql -XqAtw -d service=c -c "SELECT system_identifier FROM pg_control_system()
+        WHERE (SELECT count(*)=1 FROM pg_stat_activity WHERE datname=current_database()
+          AND application_name='power-sync' AND backend_xid IS NOT NULL AND wait_event='PgSleep')") == "$(cat "armed$suffix")" ]]
+    pg_ctl -D c -m immediate -w stop >/dev/null
+    until [[ -f offline$suffix ]]; do kill -0 "$pid"; sleep 1; done
+    start c
+}
+interrupt ''
+if [[ $# == 1 ]]; then interrupt -again; fi
 wait "$pid"
-grep -q 'power probe verified initial pre-commit state' c.log
-grep -q 'power probe verified replay after restart' c.log
+[[ $(grep -c 'automatic recovery in progress' c.log) == "$((1+$#))" ]]
+[[ $(grep -c 'power probe verified initial pre-commit state' c.log) == 1 ]]
+[[ $(grep -c 'power probe verified retry before second interruption' c.log) == "$#" ]]
+[[ $(grep -c 'power probe verified replay after restart' c.log) == 1 ]]
 grep -E 'power probe verified|automatic recovery in progress|redo starts|redo done' c.log
+for n in a b c; do
+    pg_ctl -D "$n" -m fast -w stop >/dev/null
+    pg_checksums --check -D "$n" >"$n.checksums"
+    grep -Eq '^Bad checksums: +0$' "$n.checksums"
+    echo "PASS T11: $n offline checksums clean"
+done
 echo 'PASS: independent cluster rehearsal complete'

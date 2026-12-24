@@ -10,8 +10,18 @@ The operator powered C back on. PostgreSQL recovered from WAL, and the original 
 
 A separate password rotation test rejected new connections using C's old credentials. A and B remained reachable. The replacement credentials restored all six directions with no additional transactions. When psql reports a connection failure, `doctor`, `init` and `status` now omit the server address and port.
 
+## Interrupting recovery a second time
+
+On 2026-12-24 a network-isolated container ran three PostgreSQL 18.7 instances. The controller on A used a separate 16 MiB tmpfs. Making its archive directory read-only stopped both deliveries from A with `archive-unavailable`. At 95% usage the two links reported `archive-space`. The original archive was unchanged. Neither B nor C acknowledged A's new transaction.
+
+After removing only the filler, the same packet reached C three times. A deferred trigger checked the packet digest, row changes and receipt before each commit. On the first two attempts, an independent connection confirmed that the changes and receipt were still invisible after a checkpoint. Each time the harness stopped C immediately. A and B inserted new rows during the first outage. During the second, B updated row 8 and A confirmed it before C restarted.
+
+The worker stayed up throughout both outages. After recovery and another write from C, all three instances had seven rows, one tombstone, seven packets, thirteen events and seven receipts. The original transaction ID and ordered event IDs from C matched every copy. Row, version, packet and receipt digests matched across the group. The test checked all seven archive files against the packet digests and verified offline page checksums on each instance. The final row digest was `d173775c39a93a13c97814cf49fceb4b6298024a2581162b48e5bb6e9f2ffee8`.
+
+The repeat test used immediate PostgreSQL stops. A second VM power cut during recovery is pending. For that test, follow the single-cut prerequisites below and set `POWER_VOLUME` on A to the absolute path of a fresh, empty 16 MiB tmpfs mount with 4096-byte blocks. Keep the work directory on a separate filesystem. Run `bash /path/to/tests/power.sh --lab --repeat`. At both `armed` and `armed-again`, independently check the disposable guest's identity, boot ID and paused receiver before interrupting it. Wait for `offline` and `offline-again`, respectively, before starting C. Collect evidence for both recoveries and the final successful replay before releasing the test volume. A stays online throughout the exercise.
+
 ## Reproduction
 
-Run `make integration` for the isolated [container rehearsal](../../tests/power-rehearsal.sh). It forces an immediate PostgreSQL stop on C at the same transaction boundary. A full VM run requires a dedicated disposable guest C with PostgreSQL configured to start at boot. Follow the [lab steps](../acceptance/power.md#复现范围). The lab script never powers off a machine itself.
+Run `make integration` for the isolated [container rehearsal](../../tests/power-rehearsal.sh). It stops PostgreSQL on C twice at the same transaction boundary. A full VM run requires a dedicated disposable guest C with PostgreSQL configured to start at boot. Follow the [lab steps](../acceptance/power.md#复现范围). The lab script never powers off a machine itself.
 
 This test covers one direct worker. Managed transport across hosts, failure of the physical host, full data or WAL volumes, and the 72-hour endurance test remain separate checks.
