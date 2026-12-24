@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Record the batch count and receipt digest for new retirements. The controller stops on identical losses and supports [read-only verification](docs/en/MEMBERSHIP.md#retired-writer-history). [Defer retirement](docs/en/UPGRADE.md) while rollback to an older controller is required.
+
 - Pause both directions when survivors disagree on [retirement](docs/en/MEMBERSHIP.md#retired-writer-history) or the retired writer's history. The [monitor](docs/en/MONITOR.md#monitor-after-retirement) now compares both copies and `status` reports `membership_ok`.
 
 - The [T11 rehearsal](docs/en/POWER.md#check-the-paused-transaction) checks that C is still paused in the same transaction, verifies archives against each writer after recovery and rejects duplicate directions.

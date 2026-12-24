@@ -2,6 +2,16 @@
 
 [部署步骤](../MEMBERSHIP.md) · [English](../en/MEMBERSHIP.md) · [验收矩阵](../ACCEPTANCE.md)
 
+## T05 两端丢失相同历史
+
+2026-12-24 在隔离的 PostgreSQL 18.7 容器中复现。先用 [15acf8a](https://github.com/cuipengdba/PGMultiMasterSync/commit/15acf8aaa5deb8d9964c62fffd868a849ed5aa10) 在三套业务实例和三套 pgactive 传输实例上完成 C 的人工退役，再同时移除 A、B 上来自 C 的第 2 批及其回执。两库各自的历史仍然连续，巡检报告两个方向正常，控制器将 A、B 的两笔新写入交付对端。
+
+开发版的[退役演练](../../tests/membership.sh)在 C 登记后、A 登记前中断。此时只读核对失败。续跑后原始退役文件的 SHA-256 保持不变。丢失一个原包时，只读核对拒绝通过，正常同步用归档补回原包。控制器锁被占用时也能只读核对，报告 C 共 2 批。
+
+复现相同的两端丢失后，控制器和 `verify-retirement` 均拒绝通过。两笔写入保留在各自的业务库，归档仍为 6 份。仅在一次性测试库中放回事先保存的原包，触发器重新登记回执。再核对通过后，两个方向各交付一笔，两库均通过 8 份归档的只读验证。
+
+[发布包回归](../../tests/monitor-retired.sh)另行构造控制器记录，验证两端同时替换原包和回执也会暂停。若两端都只缺原包且回执完好，可从归档补回两个副本。旧格式任务仍可同步，独立核对明确报告缺少历史摘要。仅运行 `pgmms-monitor` 无法识别两端相同的损失。这些测试没有替代三台虚拟机的验收。
+
 ## T05 退役后的历史核对
 
 2026-12-24 在隔离容器中对比 [86adbfb](https://github.com/cuipengdba/PGMultiMasterSync/commit/86adbfbfbcb9a82e1a845f661984c4a06afc0404) 与修复后的开发版。使用 PostgreSQL 18.7。[发布包回归](../../tests/monitor-retired.sh)在三个一次性业务库模拟控制器记录，另在独立容器内的三套业务实例和三套 pgactive 传输实例上运行 [退役演练](../../tests/membership.sh)。两组实验均未使用现有业务库。

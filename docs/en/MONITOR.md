@@ -48,6 +48,8 @@ pgmms-monitor --peers @a,@b
 
 The monitor contacts A and B only. Inconsistent active sets, retirement targets or task IDs produce `identity-mismatch`. Different counts for C's batches produce `history-gap`. Equal counts with different digests produce `history-diverged`. Both directions report the failure, omit backlog counts and return an overall exit code of 1. JSON and Prometheus output omit the retired ID and task ID.
 
+An identical loss on A and B can leave this report healthy. For retirements performed with the development controller, run [`verify-retirement`](MEMBERSHIP.md#retired-writer-history) to check each copy against the recorded digest. The controller also checks the digest before each round.
+
 Keep all active writers in the list during an outage or an unexplained removal. The monitor reads the business databases. Consult the controller logs for the cause of a relay removal.
 
 ## Read a report

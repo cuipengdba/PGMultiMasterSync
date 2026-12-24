@@ -1,4 +1,4 @@
-# Sourced only by managed.sh under the controller's exclusive directory lock.
+# Sourced by managed.sh. Only verify-retirement runs without the directory lock.
 # The service order and business UUIDs are immutable. Each DB independently
 # enforces its endpoint and controller generation inside every transfer.
 business_sql(){
@@ -101,46 +101,113 @@ check_peers(){
     export PGMMS_CONTROL="$owner/$gen"
 }
 
+# Only the retiring origin is immutable. The surviving writers must be
+# free to add batches. Hash a fixed set of receipt fields in batch order.
+# A missing body can be recovered by the normal sync path if the receipt
+# still matches the journal. Initial capture and read-only checks are strict.
+retirement_history_sql(){
+    local id=$1 allow_missing=$2
+    uuid "$id" && [[ $allow_missing == true || $allow_missing == false ]] || fail 'bad retirement history request'
+    cat <<SQL
+(SELECT count(*)::text||':'||encode(sha256(convert_to(coalesce(string_agg(
+        pgmms.digest(jsonb_build_array(r.batch,r.tx,r.digest,r.state,r.reason,r.event_ids)),
+        '' ORDER BY r.batch),''),'UTF8')),'hex')
+ FROM (SELECT * FROM pgmms.receipts WHERE origin='$id') r
+ FULL JOIN (SELECT * FROM pgmms.packets WHERE origin='$id') p USING(batch)
+ HAVING count(*)=count(r.batch) AND count(*)=coalesce(max(r.batch),0)
+    AND count(*) FILTER (WHERE (r.state='applied' AND (
+        ($allow_missing AND p.batch IS NULL) OR
+        (p.batch IS NOT NULL AND (p.tx,p.digest,p.state,p.reason) IS NOT DISTINCT FROM
+            (r.tx,r.digest,r.state,r.reason)
+         AND p.digest=pgmms.digest(p.body)
+         AND p.body @> jsonb_build_object('origin',r.origin,'group','$cluster'::uuid,
+                                          'batch',r.batch,'tx',r.tx)
+         AND r.event_ids=pgmms.packet_event_ids(p.body)))) IS NOT TRUE)=0)
+SQL
+}
+valid_history(){ [[ $1 =~ ^(0|[1-9][0-9]{0,18}):[0-9a-f]{64}$ ]]; }
+
 # A retirement is terminal and requires an explicit operator command.
 # Journal first, fence all relays, then persist the same operation UUID
 # on all three business nodes. Never promote a survivor during a partial job.
 retire_member(){
-    local target=$1 i index='' job row
+    local target=$1 i index='' job row history expected=''
     [[ $phase == active && ! -e $group/maintenance && ! -e $base/retirement ]] || fail 'retirement not allowed in this phase'
     for i in 2 3; do if [[ ${services[i-1]} == "$target" ]]; then index=$i; fi; done
     [[ -n $index ]] || fail 'specify a non-founder service in the current group'
     check_peers
     [[ $incomplete == false && $(health) == ready ]] || fail 'retirement requires a healthy online group'
     checkpoint
+    target=${pinned[index]}
+    history=$(retirement_history_sql "$target" false)
     for i in 1 2 3; do
-        row=$(business_sql "${services[i-1]}" "SELECT NOT EXISTS(SELECT FROM pgmms.outbox e,pgmms.node
-            WHERE entity_id IS NOT NULL AND NOT EXISTS(SELECT FROM pgmms.packets p WHERE p.origin=node_id AND p.tx=e.txid::text))")
-        [[ $row == t ]] || fail 'stop writes and synchronize all nodes before retirement'
+        row=$(business_sql "${services[i-1]}" "BEGIN READ ONLY; SET LOCAL search_path=pg_catalog,pg_temp;
+            SELECT $history
+            FROM pgmms.node,pgmms.mesh WHERE node_id='${pinned[i]}' AND group_id='$cluster'
+              AND (node_id<>'$target' OR next_batch-1=(SELECT count(*) FROM pgmms.receipts WHERE origin='$target'))
+              AND NOT EXISTS(SELECT FROM pgmms.outbox e WHERE entity_id IS NOT NULL
+                 AND NOT EXISTS(SELECT FROM pgmms.packets p WHERE p.origin=node_id AND p.tx=e.txid::text));
+            COMMIT" 2>/dev/null) ||
+            fail 'cannot verify retirement history'
+        valid_history "$row" && [[ -z $expected || $expected == "$row" ]] ||
+            fail 'stop writes and verify all three histories before retirement'
+        expected=$row
     done
     job=$(new_id)
-    record "$base/retirement" "retire $job $owner $cluster $gen $index ${pinned[index]} $(date -u +%FT%TZ)"
+    record "$base/retirement" "retire-v2 $job $owner $cluster $gen $index $target $(date -u +%FT%TZ) $expected"
 }
 finish_retirement(){
-    local verb job control gid epoch index target stamp extra i s row pair=''
+    local verb job control gid epoch index target stamp expected extra i s row pair=''
+    local history="'legacy'" fence=true allow_missing=true
     private_file "$base/retirement" || fail 'missing retirement audit'
-    read -r verb job control gid epoch index target stamp extra <"$base/retirement"
-    uuid "$job" && [[ $verb == retire && $owner == "$control" && $gid == "$cluster" && $gen == "$epoch" &&
-        $index =~ ^[23]$ && $target == "${pinned[index]}" && -n $stamp && -z $extra ]] || fail 'retirement audit mismatch'
+    read -r verb job control gid epoch index target stamp expected extra <"$base/retirement"
+    uuid "$job" && [[ $owner == "$control" && $gid == "$cluster" && $gen == "$epoch" &&
+        $index =~ ^[23]$ && $target == "${pinned[index]}" && -z $extra &&
+        $stamp =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail 'retirement audit mismatch'
+    # Reject truncated records and trailing bytes, including a partial line.
+    cmp -s "$base/retirement" <(printf '%s\n' "$verb $job $control $gid $epoch $index $target $stamp${expected:+ $expected}") ||
+        fail 'retirement audit mismatch'
+    case "$verb" in
+        retire-v2)
+            valid_history "$expected" || fail 'bad retirement history record'
+            if [[ $action == verify-retirement ]]; then allow_missing=false; fi
+            history=$(retirement_history_sql "$target" "$allow_missing")
+            if [[ $phase == active ]]; then
+                # Recheck the origin before its first fence, including any
+                # unsent writes since the intent was recorded. On retry an
+                # already retired member can have local-only writes.
+                fence="$(retirement_history_sql "$target" false)='$expected'
+                    AND (node_id<>'$target' OR generation=$gen+1 OR (
+                        next_batch-1=${expected%%:*} AND NOT EXISTS(
+                            SELECT FROM pgmms.outbox e WHERE entity_id IS NOT NULL
+                              AND NOT EXISTS(SELECT FROM pgmms.packets p WHERE p.origin=node_id AND p.tx=e.txid::text))))"
+            fi
+            ;;
+        retire)
+            # Existing jobs predate the independent evidence. Never bless
+            # the current survivor copies by generating a replacement proof.
+            [[ -z $expected ]] || fail 'retirement audit mismatch'
+            [[ $action != verify-retirement ]] || fail 'legacy retirement has no recorded history digest'
+            expected=legacy
+            ;;
+        *) fail 'retirement audit mismatch' ;;
+    esac
     if [[ $phase == active ]]; then
         retire_group "$group"
         for i in "$index" 1 "$((5-index))"; do
             s=${services[i-1]}
-            row=$(business_sql "$s" "WITH fenced AS (
+            row=$(business_sql "$s" "SET search_path=pg_catalog,pg_temp; WITH fenced AS (
                 UPDATE pgmms.controller c SET generation=$gen+1,retired_id='$target',retirement='$job'
                 FROM pgmms.node,pgmms.mesh WHERE node_id='${pinned[i]}' AND group_id='$cluster'
                   AND coordinator='${pinned[1]}' AND owner_id='$owner' AND c.member_id=node_id
                   AND cluster_id=group_id AND endpoint='${pins[i]}' AND endpoint=pgmms.endpoint()
+                  AND $fence
                   AND ((generation=$gen AND retirement IS NULL) OR
                        (generation=$gen+1 AND retirement='$job' AND retired_id='$target'))
                   AND EXISTS(SELECT FROM pgmms.members WHERE member_id='$target' AND state IN ('active','retired'))
                 RETURNING retirement)
                 UPDATE pgmms.members SET state='retired' FROM fenced
-                WHERE member_id='$target' RETURNING retirement")
+                WHERE member_id='$target' RETURNING retirement" 2>/dev/null)
             [[ $row == "$job" ]] || fail 'retirement incomplete'
         done
         save "$base/state" "pgmms-v1 retired $gen"
@@ -149,12 +216,23 @@ finish_retirement(){
     for i in 1 2 3; do
         if [[ $i == "$index" ]]; then continue; fi
         s=${services[i-1]}
-        row=$(business_sql "$s" "SELECT node_id FROM pgmms.node,pgmms.mesh,pgmms.controller c
+        row=$(business_sql "$s" "BEGIN READ ONLY; SET LOCAL search_path=pg_catalog,pg_temp;
+            SELECT node_id,$history FROM pgmms.node,pgmms.mesh,pgmms.controller c
             WHERE node_id='${pinned[i]}' AND group_id='$cluster' AND owner_id='$owner' AND generation=$gen+1
+              AND coordinator='${pinned[1]}' AND c.member_id=node_id AND cluster_id=group_id AND NOT pg_is_in_recovery()
               AND endpoint='${pins[i]}' AND endpoint=pgmms.endpoint() AND retired_id='$target' AND retirement='$job'
-              AND EXISTS(SELECT FROM pgmms.members WHERE member_id='$target' AND state='retired')")
-        [[ $row == "${pinned[i]}" ]] || fail 'retirement proof mismatch'
+              AND (SELECT count(*) FROM pgmms.members)=3
+              AND NOT EXISTS(SELECT FROM pgmms.members m
+                  WHERE m.member_id NOT IN ('${pinned[1]}','${pinned[2]}','${pinned[3]}')
+                     OR m.state<>CASE WHEN m.member_id='$target' THEN 'retired' ELSE 'active' END);
+            COMMIT" 2>/dev/null) || fail 'retirement check unavailable'
+        [[ ${row%%|*} == "${pinned[i]}" ]] || fail 'retirement proof mismatch'
+        [[ ${row#*|} == "$expected" ]] || fail 'retired history does not match retirement audit'
         pair="${pair:+$pair,}$s"
     done
+    if [[ $action == verify-retirement ]]; then
+        printf '{"ok":true,"survivors":2,"retired_batches":%s}\n' "${expected%%:*}"
+        return
+    fi
     PGMMS_CONTROL="$owner/$((gen+1))" "$bin" run --once --peers "$pair"
 }

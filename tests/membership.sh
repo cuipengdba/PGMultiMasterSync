@@ -131,7 +131,12 @@ SH
         rc=0
         PATH="$root/fault:$PATH" bash "$manager" retire "$base" @c || rc=$?
         [[ $rc == 80 && -s $base/retirement && $(cat "$base/state") == 'pgmms-v1 active 1' ]]
-        job=$(cut -d' ' -f2 "$base/retirement")
+        read -r verb job _ _ _ index target stamp history extra <"$base/retirement"
+        [[ $verb == retire-v2 && $index == 3 && $target == "$(sql c 'SELECT node_id FROM pgmms.node')" ]]
+        [[ -n $stamp && $history =~ ^2:[0-9a-f]{64}$ && -z $extra ]]
+        sha256sum "$base/retirement" >intent.sha
+        reject bash "$manager" verify-retirement "$base"
+        [[ $(cat "$base/state") == 'pgmms-v1 active 1' ]]
         [[ $(sql c 'SELECT retirement FROM pgmms.controller') == "$job" ]]
         [[ $(sql a 'SELECT retirement IS NULL FROM pgmms.controller') == t ]]
         once >/dev/null
@@ -166,6 +171,7 @@ SH
         # Restore C's pre-retirement packet from a matching
         # receipt on A. This never contacts C or authorizes a new C packet.
         sql a "DELETE FROM pgmms.packets WHERE origin=(SELECT retired_id FROM pgmms.controller) AND batch=1"
+        reject bash "$manager" verify-retirement "$base"
         report=$(once)
         grep -q '"restored":1' <<<"$report"
         idle=$(once)
@@ -191,7 +197,10 @@ SH
                 WHERE entity_id IS NOT NULL AND NOT EXISTS
                 (SELECT FROM pgmms.packets p WHERE p.origin=node_id AND p.tx=e.txid::text))
             FROM pgmms.node,pgmms.mesh,pgmms.controller") == t ]]
-        sha256sum -c --status retired.sha
+        audit=$(flock "$base" bash "$manager" verify-retirement "$base")
+        [[ $audit == '{"ok":true,"survivors":2,"retired_batches":2}' ]]
+        sha256sum -c --status intent.sha retired.sha
+        echo 'PASS T05: interrupted retirement preserved the original two-batch history proof'
         [[ ! -e $base/g2 && $(business) == "$identity" ]]
         echo "PASS T05: survivors agree on 7 versions, 6 packets and 6 receipts after repair, retired write unsealed $same"
         echo "PASS T05: retirement $job resumed once, retired C fenced, A and B synchronized directly"

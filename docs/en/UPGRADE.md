@@ -6,6 +6,8 @@ The three-VM rehearsal covered v0.8.0 to a v0.9 development build. Separate cont
 
 When using an archive, the development binary can [verify the existing files](ARCHIVE.md#verify-an-archive-without-writes) on each member before and after the switch. Run `pgmms archive --verify --db @a` for A. Review `missing_files`, `invalid_files` and `history_ok`. If only `unsealed` prevents a clean result, preserve the local commits and check again after delivery resumes.
 
+Defer permanent retirement while you need the option to roll back. Older controllers cannot read new [`retire-v2` records](MEMBERSHIP.md#retired-writer-history). Preserve the original files unchanged. The development controller recognizes earlier retirements but cannot reconstruct an unrecorded digest.
+
 1. Preserve both complete program directories, tested backups, the original archive, service settings and controller state. Record node and group IDs, pinned transport IDs, generation and any pending transactions. Keep credentials private.
 2. Stop scheduling and confirm that only one process can run. Keep the same account, services, archive and state directory. The test switches between separate invocations of `managed.sh once` while the three transport instances remain up.
 3. Select the new binary using `PGMMS`. Re-register each tracked table on its original node with `init`. Use the new controller scripts. Submit one test transaction per writer, check all six pgactive deliveries and require a subsequent idle round. Compare data, versions, packets, receipts and identity files.

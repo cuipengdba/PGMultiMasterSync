@@ -11,16 +11,20 @@ user=$(id -un)
 base=${2:-}
 fail(){ echo "relay: $*" >&2; exit 1; }
 action=${1:-}
-[[ $# == 2 && $action =~ ^(once|stop|run|bind)$ || $# == 3 && $action == retire ]] ||
-    fail 'usage: managed.sh once|run|stop|bind /absolute/private/directory OR managed.sh retire /absolute/private/directory @service'
+[[ $# == 2 && $action =~ ^(once|stop|run|bind|verify-retirement)$ || $# == 3 && $action == retire ]] ||
+    fail 'usage: managed.sh once|run|stop|bind|verify-retirement /absolute/private/directory OR managed.sh retire /absolute/private/directory @service'
 [[ $EUID != 0 && $user =~ ^[a-z_][a-z0-9_-]*$ ]] || fail 'use a dedicated unprivileged Linux account'
 [[ $base =~ ^/[A-Za-z0-9_./-]+$ && ${#base} -le 68 && $(realpath -m "$base") == "$base" ]] || fail 'unsafe path'
 [[ $(postgres --version) =~ PostgreSQL\)\ 18\. ]] || fail 'require PG18 tools on PATH'
 if [[ ! -e $base && $action =~ ^(once|run)$ ]]; then mkdir -m 700 "$base"; fi
 owned(){ [[ -d $1 && -O $1 && $(realpath "$1") == "$1" && $(stat -c %a "$1") == 700 ]]; }
 owned "$base" || fail 'require a private directory owned by this account'
-exec 9<"$base"
-flock -n 9 || fail 'controller already running'
+# The completed retirement record is immutable. Its read-only check
+# can run while the polling controller holds the exclusive lock.
+if [[ $action != verify-retirement ]]; then
+    exec 9<"$base"
+    flock -n 9 || fail 'controller already running'
+fi
 # An atomic state file is the only pointer to the allowed generation.
 save(){
     printf '%s\n' "$2" >"$1.new"
@@ -344,6 +348,12 @@ once(){
     # start_node sets this flag only when this attempt started a postmaster.
     local n state restarted=false wait_until attempts
     read_state
+    if [[ $action == verify-retirement ]]; then
+        [[ $phase == retired ]] || fail 'no completed retirement'
+        read_pins
+        finish_retirement
+        return
+    fi
     if [[ $action == bind || $action == retire ]]; then
         [[ $phase == active && ! -e $base/retirement && ! -e $group/maintenance ]] || fail 'cannot bind this generation'
         for n in "${nodes[@]}"; do start_node "$n"; done

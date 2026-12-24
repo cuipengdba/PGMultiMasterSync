@@ -136,3 +136,94 @@ done
 observe 0 current 2
 [[ $(sql right "SELECT count(*) FROM pgmms.receipts WHERE origin='$former'") == 2 ]]
 echo 'PASS T05: matching retirement and packet restored two healthy directions'
+
+# Reproduce the private controller files independently of the writer.
+# The full --lab rehearsal creates the audit through managed.sh retire.
+manager=/bundle/deploy/pgactive/managed.sh
+base=$work/state
+mkdir -m700 "$base"
+export PGMMS_PEERS=@left,@right,@former
+group=$(sql left 'SELECT group_id FROM pgmms.mesh')
+ids=''
+pins=''
+for n in left right former; do
+    ids+=" $(sql "$n" 'SELECT node_id FROM pgmms.node')"
+    pins+=" $(sql "$n" 'SELECT pgmms.endpoint()')"
+done
+echo "pgmms-v1 retired 1" >"$base/state"
+echo "$PGMMS_PEERS$ids $group" >"$base/identity"
+echo "$owner$pins $base" >"$base/control"
+proof=$(sql former "SELECT pgmms.digest(jsonb_build_array(batch,tx,digest,state,reason,event_ids))
+    FROM pgmms.receipts WHERE origin='$former' ORDER BY batch" |tr -d '\n'|sha256sum)
+fields="$job $owner $group 1 3 $former 2026-01-01T00:00:00Z"
+audit="retire-v2 $fields 2:${proof%% *}"
+echo "$audit" >"$base/retirement"
+sha256sum "$base"/{state,identity,control,retirement} >journal.sha
+# No lookup of the retired service may be necessary after completion.
+sed '/^\[former\]$/,$d' services >survivors
+export PGSERVICEFILE=$work/survivors
+verify(){
+    PGOPTIONS='-c default_transaction_read_only=on' PGMMS=/nonexistent \
+        flock "$base" bash "$manager" verify-retirement "$base" >result 2>diag
+    [[ $(<result) == '{"ok":true,"survivors":2,"retired_batches":2}' && ! -s diag ]]
+    sha256sum -c --status journal.sha
+}
+refuse(){
+    local rc=0
+    bash "$manager" "$1" "$base" >result 2>diag || rc=$?
+    [[ $rc == 1 && ! -s result && $(<diag) == "relay: $2" ]]
+}
+mismatch='retired history does not match retirement audit'
+verify
+echo "retire-v2 $fields" >"$base/retirement"
+refuse once 'bad retirement history record'
+printf '%s\npartial' "$audit" >"$base/retirement"
+refuse verify-retirement 'retirement audit mismatch'
+echo "retire $fields" >"$base/retirement"
+refuse verify-retirement 'legacy retirement has no recorded history digest'
+bash "$manager" once "$base" >result
+[[ $(grep -o '"transactions":0' result|wc -l) == 2 && $(<"$base/retirement") == "retire $fields" ]]
+echo "$audit" >"$base/retirement"
+verify
+echo 'PASS T05: read-only audit under lock, truncated intent refused, legacy job preserved'
+sql left "CREATE TABLE saved AS SELECT * FROM pgmms.packets WHERE origin='$former' AND batch=2"
+for n in left right; do
+    sql "$n" "DELETE FROM pgmms.packets WHERE origin='$former' AND batch=2"
+done
+refuse verify-retirement "$mismatch"
+bash "$manager" once "$base" >result
+grep -q '"restored":2' result
+verify
+echo 'PASS T05: matched two missing bodies against intact receipts and restored both'
+for n in left right; do
+    sql "$n" "UPDATE pgmms.packets SET body=body||jsonb_build_object('test','identical') WHERE origin='$former' AND batch=2;
+        UPDATE pgmms.packets SET digest=pgmms.digest(body) WHERE origin='$former' AND batch=2;
+        UPDATE pgmms.receipts r SET digest=p.digest FROM pgmms.packets p
+        WHERE (p.origin,p.batch)=(r.origin,r.batch) AND r.origin='$former' AND r.batch=2"
+    [[ $(sql "$n" 'SELECT pgmms.receipts_match()') == t ]]
+done
+refuse once "$mismatch"
+refuse verify-retirement "$mismatch"
+echo 'PASS T05: identical replacement packet and receipt on both survivors refused'
+for n in left right; do
+    sql "$n" "DELETE FROM pgmms.packets WHERE origin='$former' AND batch=2;
+        DELETE FROM pgmms.receipts WHERE origin='$former' AND batch=2"
+done
+sql left "INSERT INTO items VALUES(7,'pending-a')"
+sql right "INSERT INTO items VALUES(8,'pending-b')"
+refuse once "$mismatch"
+refuse verify-retirement "$mismatch"
+[[ $(find vault -name '*.pgmms' |wc -l) == 6 ]]
+for n in left right; do
+    [[ $(sql "$n" 'SELECT next_batch,(SELECT count(*) FROM items) FROM pgmms.mesh') == '3|7' ]]
+    sql "$n" "INSERT INTO pgmms.packets SELECT * FROM saved"
+done
+verify
+bash "$manager" once "$base" >result
+[[ $(grep -o '"transactions":1' result|wc -l) == 2 ]]
+verify
+for n in left right; do
+    [[ $(sql "$n" 'SELECT array_agg(id ORDER BY id),pgmms.receipts_match() FROM items') == '{1,2,3,4,5,6,7,8}|t' ]]
+    pgmms archive --verify --db "@$n" |grep -q '"receipts":8,"verified":8'
+done
+echo 'PASS T05: identical tail loss blocked both writes, exact recovery resumed both directions'

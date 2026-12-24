@@ -56,15 +56,26 @@ The controller records an intent, fences the old sockets, and persists the same 
 
 ### Retired writer history
 
+For a new retirement, the development controller checks the packets and receipts for C on all three databases. The batches must be contiguous, agree on all three copies and match C's counter. Before fencing the group, the controller saves the batch count and a digest of the ordered receipts in a `retire-v2` record in its private `retirement` file. Protect and back up the directory independently. Retries use the original record.
+
+Each `once` or `run` round compares both surviving copies with that record automatically. Both directions pause even if A and B lose the same final packet and receipt or replace them with identical incorrect copies. To check the history while the controller runs, use the existing account, service order and directory.
+
+```bash
+bash deploy/pgactive/managed.sh verify-retirement /var/lib/pgmms/relay
+```
+
+This read-only check contacts only A and B. A successful check returns a result such as `{"ok":true,"survivors":2,"retired_batches":2}`. It requires all packets and performs no repairs. Older `retire` records still allow synchronization. They lack the original digest, so this check fails. Verify those groups against independent backups.
+
 After C retires, A and B should hold the same final batch from C. The development build checks both copies before sealing and sending new transactions. A missing packet can still be [restored from the archive](ARCHIVE.md) against a matching receipt. If the receipt disappeared too, both local histories can look contiguous.
 
 | Sync result | Meaning |
 | --- | --- |
+| `retired history does not match retirement audit` | A surviving copy differs from the controller record or a packet is missing during read-only verification. Check receipts and archives. |
 | `retirement-mismatch` | Retirement target, task or surviving membership differs. The controller can also stop earlier with `retirement proof mismatch` when checking its own record. |
 | `retired-history-gap` | The surviving copies have different batch counts for the retired writer. One side may have no batches left. |
 | `history-diverged` | A shared history digest differs, including equal-length histories from the retired writer. |
 
-Pause application writes and preserve both databases, the controller directory, backups and archives. On isolated copies, reconcile the final batch at retirement with the packets and receipts. Keep retired relays fenced. Avoid editing receipts or resetting counters. After restoring consistent history, check both directions and [monitor the survivors](MONITOR.md#monitor-after-retirement). Identical losses on both survivors require independent retirement records and backups to detect.
+Pause application writes and preserve both databases, the controller directory, backups and archives. On isolated copies, reconcile the final batch at retirement with the packets and receipts. Keep retired relays fenced. Avoid editing receipts or resetting counters. After restoring consistent history, check both directions and [monitor the survivors](MONITOR.md#monitor-after-retirement). Database comparisons alone miss identical losses. Keep independent backups for recovery even when the controller holds a digest.
 
 ## T05 clone and reconnect test
 
