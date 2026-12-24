@@ -12,7 +12,11 @@ if [[ $# == 2 && $2 == --repeat ]]; then repeat=true; fi
 [[ -O . && $(stat -c %a .) == 700 && $PGMMS == /* && -x $PGMMS ]]
 [[ $PGSERVICEFILE == /* && -r $PGSERVICEFILE && $PGPASSFILE == /* && -r $PGPASSFILE ]]
 [[ -z ${PGHOSTADDR:-} && -z ${PGSERVICE:-} && -z ${PGMMS_BASELINE:-} ]]
-for f in armed offline armed-again offline-again rounds.jsonl; do [[ ! -e $f && ! -L $f ]]; done
+test_dir=$(cd "$(dirname "$0")" && pwd -P)
+source "$test_dir/check-routes.sh"
+for f in before armed{,-again}{,.tmp,.proof,.proof.tmp} offline{,-again} rounds.jsonl; do
+    [[ ! -e $f && ! -L $f ]]
+done
 if $repeat; then
     # Never put the filler on the controller's root or data filesystem.
     [[ ${POWER_VOLUME:-} == /* && $(realpath -e "$POWER_VOLUME") == "$POWER_VOLUME" ]]
@@ -139,6 +143,8 @@ BEGIN
         RAISE LOG 'power probe verified replay after restart';
         RETURN NULL;
     END IF;
+    -- Only a receiver that passed the checks above can hold this probe lock.
+    IF NOT pg_try_advisory_xact_lock(1118,2) THEN RAISE EXCEPTION 'probe in use'; END IF;
     PERFORM pg_sleep(150);
     RAISE EXCEPTION 'missed power cut';
 END $$;
@@ -176,10 +182,13 @@ blocked(){
 # Publishing either signal requires a live, paused transaction after a
 # checkpoint. The external operator verifies the target again before acting.
 arm(){
-    local signal=$1
+    local signal=$1 proof
     sql c 'CHECKPOINT'
-    [[ $(blocked) == t && $(sql c 'SELECT system_identifier FROM pg_control_system()') == "$c_id" ]]
+    proof=$(bash "$test_dir/power-gate.sh" --observe "$signal")
+    [[ $proof =~ ^[0-9a-f]{64}$ ]]
     mark=$(wc -l <rounds.jsonl)
+    echo "$proof" >"$signal.proof.tmp"
+    mv "$signal.proof.tmp" "$signal.proof"
     echo "$c_id" >"$signal.tmp"
     mv "$signal.tmp" "$signal"
 }
@@ -264,7 +273,16 @@ verify(){
         [[ $(sql "$n" "SELECT tx,event_ids FROM pgmms.receipts r JOIN pgmms.members m ON m.member_id=r.origin
             WHERE m.label='C' AND r.batch=1 AND r.state='applied'") == "$pending" ]]
         "$PGMMS" status --db "@$n" >/dev/null
+        PGOPTIONS='-c default_transaction_read_only=on' "$PGMMS" archive --verify --db "@$n" >"verify-$n-$packets.json"
+        [[ $(psql -XqAtw -d "service=$n" -v ON_ERROR_STOP=1 -v packets="$packets" \
+            -v report="$(<"verify-$n-$packets.json")" <<'SQL'
+SELECT :'report'::jsonb @> jsonb_build_object('ok',true,'history_ok',true,'unsealed',false,
+    'receipts',:'packets'::int,'verified',:'packets'::int,'missing_files',0,'invalid_files',0,
+    'missing_packets',0,'invalid_packets',0);
+SQL
+) == t ]]
     done
+    echo "PASS T11: read-only archive verification on three writers packets=$packets"
     [[ $(sql c 'SELECT count(*) FROM pgmms.outbox') == "$((expected-3))" ]]
     identity >after
     cmp before after
@@ -276,10 +294,17 @@ verify(){
     echo "PASS: rows=$expected packets=$packets events=$events unchanged identities, equal data/version/packet/receipt digests $ref"
 }
 idle(){
-    local mark
+    local mark report duplicate
     mark=$(wc -l <rounds.jsonl)
-    until awk -v from="$mark" 'NR>from && gsub(/"state":"ok"/,"&")==3 &&
-        gsub(/"transactions":0/,"&")==6 {ok=1} END {exit !ok}' rounds.jsonl; do guard; done
+    until report=$(awk -v from="$mark" 'NR>from && gsub(/"state":"ok"/,"&")==3 &&
+        gsub(/"transactions":0/,"&")==6 {print;ok=1;exit} END {exit !ok}' rounds.jsonl); do guard; done
+    [[ $(routes "$report" 0) == t ]]
+    duplicate=$(psql -XqAtw -v ON_ERROR_STOP=1 -d service=a -v report="$report" <<'SQL'
+SELECT jsonb_set(:'report'::jsonb,'{0,result,links,1}',:'report'::jsonb#>'{0,result,links,0}');
+SQL
+)
+    [[ $(routes "$duplicate" 0) == f ]]
+    echo 'PASS T11: six distinct idle directions, duplicate direction rejected'
 }
 idle
 verify 6 "$((5+extra))" "$((11+extra))"

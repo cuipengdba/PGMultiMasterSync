@@ -46,6 +46,21 @@ interrupt(){
     [[ $(psql -XqAtw -d service=c -c "SELECT system_identifier FROM pg_control_system()
         WHERE (SELECT count(*)=1 FROM pg_stat_activity WHERE datname=current_database()
           AND application_name='power-sync' AND backend_xid IS NOT NULL AND wait_event='PgSleep')") == "$(cat "armed$suffix")" ]]
+    local signal=armed$suffix
+    # Exercise rejection in an isolated copy. The real witness stays intact.
+    local bad
+    bad=$(mktemp -d "$dir/rejected.XXXXXXXX")
+    cp before "$signal" "$bad/"
+    if [[ -n $suffix ]]; then
+        cp armed armed.proof offline "$bad/"
+        cp armed.proof "$bad/$signal.proof"
+        ! cmp -s armed.proof "$signal.proof" || exit 1
+    else
+        printf '%064d\n' 0 >"$bad/$signal.proof"
+    fi
+    if (cd "$bad" && bash /tests/power-gate.sh --check "$signal"); then exit 1; fi
+    echo "PASS T11: $signal rejected a mismatched transaction proof"
+    bash /tests/power-gate.sh --check "$signal"
     pg_ctl -D c -m immediate -w stop >/dev/null
     until [[ -f offline$suffix ]]; do kill -0 "$pid"; sleep 1; done
     start c

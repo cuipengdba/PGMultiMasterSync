@@ -20,8 +20,23 @@ The worker stayed up throughout both outages. After recovery and another write f
 
 The repeat test used immediate PostgreSQL stops. A second VM power cut during recovery is pending. For that test, follow the single-cut prerequisites below and set `POWER_VOLUME` on A to the absolute path of a fresh, empty 16 MiB tmpfs mount with 4096-byte blocks. Keep the work directory on a separate filesystem. Run `bash /path/to/tests/power.sh --lab --repeat`. At both `armed` and `armed-again`, independently check the disposable guest's identity, boot ID and paused receiver before interrupting it. Wait for `offline` and `offline-again`, respectively, before starting C. Collect evidence for both recoveries and the final successful replay before releasing the test volume. A stays online throughout the exercise.
 
+## Check the paused transaction
+
+The PostgreSQL system identifier survives a restart. After each checkpoint the lab script also records a transaction digest next to the signal. Use a second terminal on A with the same test account, directory and environment. Run the matching command immediately before each planned interruption.
+
+| Signal | Read-only check | Wait for this file before starting C |
+|---|---|---|
+| `armed` | `bash /path/to/tests/power-gate.sh --check armed` | `offline` |
+| `armed-again` | `bash /path/to/tests/power-gate.sh --check armed-again` | `offline-again` |
+
+The [check](../../tests/power-gate.sh) matches the instance, node, group, schema fingerprint, postmaster start time, backend and transaction on C. The probe takes a transaction lock only after checking the changes and receipt inside the transaction. An independent reader must still see the old state. The check rejects transactions older than 90 seconds and other active clients. It records only a point-in-time observation. Skip the interruption and preserve the evidence if the check fails, there is a delay, or independent verification of the guest and OS boot ID is unavailable.
+
+The container rehearsal rejects a fabricated digest at the first pause and the previous digest at the second. After catch-up and again after the new write it checks all six distinct directions, rejects a duplicate direction and runs [read-only archive verification](ARCHIVE.md) against each writer.
+
+A separate TCP and SCRAM test used three PostgreSQL 18.7 instances under different Linux accounts in one isolated container. We cancelled the paused statement with `pg_cancel_backend` and left PostgreSQL and the worker running. The retry had the same cluster, postmaster and stage but a different backend and transaction ID. The old digest failed twice, with a successful check of a fresh observation in between. This exercise covered stale signals only.
+
 ## Reproduction
 
-Run `make integration` for the isolated [container rehearsal](../../tests/power-rehearsal.sh). It stops PostgreSQL on C twice at the same transaction boundary. A full VM run requires a dedicated disposable guest C with PostgreSQL configured to start at boot. Follow the [lab steps](../acceptance/power.md#复现范围). The lab script never powers off a machine itself.
+Run `make integration` for the isolated [container rehearsal](../../tests/power-rehearsal.sh). It stops PostgreSQL on C twice at the same transaction boundary. A full VM run requires a dedicated disposable guest C with PostgreSQL configured to start at boot. Copy the complete `tests` directory from a single commit to A and use a separate empty working directory. Follow the [lab steps](../acceptance/power.md#复现范围). The lab script never powers off a machine itself.
 
 This test covers one direct worker. Managed transport across hosts, failure of the physical host, full data or WAL volumes, and the 72-hour endurance test remain separate checks.

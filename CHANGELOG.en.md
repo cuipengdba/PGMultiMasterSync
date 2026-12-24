@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- The [T11 rehearsal](docs/en/POWER.md#check-the-paused-transaction) checks that C is still paused in the same transaction, verifies archives against each writer after recovery and rejects duplicate directions.
+
 - Added [`pgmms archive --verify --db @a`](docs/en/ARCHIVE.md#verify-an-archive-without-writes) for read-only checks before recovery. The report distinguishes missing database packets, missing files and receipt mismatches.
 
 - Fixed false healthy reports for damaged packets and reordered receipts. [Read-only checks](docs/en/MONITOR.md#check-local-packets) now report `invalid_packets` separately from missing packets.
