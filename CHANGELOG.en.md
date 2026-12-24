@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Receivers can [export individual transactions](docs/en/SYNC.md#export-a-multi-party-or-multi-row-conflict) for multi-party and multi-row conflicts. Fixed a bug that allowed export or resolution with incorrect event IDs in a receipt.
+
 - [T11](docs/en/POWER.md#interrupting-recovery-a-second-time) now tests an unwritable archive, a nearly full volume and a second receiver crash during replay. The single-cut lab command remains available.
 
 - [T12](docs/acceptance/native.md#t12-over-tcp) can start two disposable PostgreSQL instances on separate hosts and check identity, native replay, registration refusal and catch-up from a third host.

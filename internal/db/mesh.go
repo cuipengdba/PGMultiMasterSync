@@ -22,7 +22,7 @@ func script(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, part := range []string{"mesh", "version", "migration", "isolation", "shadow", "advance", "seal", "authorize", "apply", "decision", "bootstrap", "receipts", "check_history", "controller", "witness", "empty"} {
+	for _, part := range []string{"mesh", "version", "migration", "isolation", "shadow", "advance", "seal", "authorize", "apply", "decision", "bootstrap", "receipts", "check_history", "controller", "witness", "empty", "review_pending"} {
 		marker := []byte("-- include " + part + ".sql")
 		if bytes.Contains(b, marker) {
 			src, e := queries.ReadFile("sql/" + part + ".sql")

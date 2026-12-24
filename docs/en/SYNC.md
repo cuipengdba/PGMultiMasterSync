@@ -115,6 +115,22 @@ Protect this file as business data. It contains both original transactions. Expo
 
 The regular worker propagates the decision. In a manual direct setup, run `pgmms run --peers @a,@b,@c --once`. Check the pending cases and data on each peer. Missing branches cause a wait. A stale decision cannot overwrite a later local revision. Offline writers can still have unseen changes. See the [three-guest test](../acceptance/conflicts.md).
 
+## Export a multi-party or multi-row conflict
+
+In the development build, a receiver lists a `packet_id` for a row conflict that cannot be settled by choosing one of two branches. If A, B and C insert the same key, A can inspect the conflicting transactions from B and C separately once both arrive. Query each receiver for its own IDs.
+
+```bash
+pgmms conflicts --db @b
+packet_id='replace with the packet_id listed on B'
+umask 077
+review_dir=$(mktemp -d)
+pgmms conflicts --db @b --export "$packet_id" > "$review_dir/packet.json"
+```
+
+The default list hides keys and row values. The exported `original` contains every event in one transaction, including old and new values for other rows. The receiver logs successful exports in `pgmms.review_log`. Keep the file private, out of tickets and away from replay tools. Exporting leaves every row and the quarantine unchanged. Only a two-branch `id` on the coordinator supports `resolve --keep`. Schema and conversion holds still use `hold_id`.
+
+Before export, resolution or a repeat of the same choice, the development build verifies the relevant packet digests and receipts, including the order of event IDs. If verification fails, preserve the evidence and check backups and archives. Never edit receipts by hand.
+
 ## Preview limits
 
 This preview supports direct transfer and optional pgactive relays. It requires all database credentials on one trusted controller, loads the initial snapshot in memory and retains all history. Use small UTF8 test databases. No defaults, identity, user triggers, RLS, additional unique indexes, foreign keys, partitions, check constraints or unmanaged DDL. Roles, grants and secondary indexes are not cloned. Disjoint updates can merge. Conflicting transactions remain in pgmms.packets and cause a nonzero status. The local status does not certify remote consistency. No automated conflict decisions or production guarantees.

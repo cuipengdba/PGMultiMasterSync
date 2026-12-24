@@ -23,7 +23,7 @@ func review(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		f.StringVar(&id, "conflict", "", "case ID")
 		f.StringVar(&keep, "keep", "", "branch label")
 	} else {
-		f.StringVar(&id, "export", "", "export conflict branches or held transaction")
+		f.StringVar(&id, "export", "", "export conflict branches, a held transaction or one quarantined packet")
 	}
 	if err := f.Parse(args[1:]); err == flag.ErrHelp {
 		fmt.Fprintln(stdout, help)

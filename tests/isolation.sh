@@ -83,6 +83,15 @@ hold=$(sql c "SELECT h.digest FROM pgmms.schema_holds h JOIN pgmms.members m ON 
 [[ ${#hold} == 64 ]]
 grep -q "$hold" summary.json
 reject "$bin" resolve --db @c --conflict "$hold" --keep A
+if ! $lab; then
+    sql c "UPDATE pgmms.receipts SET event_ids=ARRAY[0]::bigint[] WHERE digest='$hold'"
+    reject "$bin" conflicts --db @c --export "$hold"
+    if grep -q 'sensitive-example' rejected.log; then exit 1; fi
+    check c "SELECT NOT EXISTS(SELECT FROM pgmms.review_log WHERE case_id='$hold')"
+    sql c "UPDATE pgmms.receipts r SET event_ids=pgmms.packet_event_ids(p.body)
+        FROM pgmms.packets p WHERE (r.origin,r.batch)=(p.origin,p.batch) AND p.digest='$hold'"
+    echo 'PASS T07: held transaction export required matching event IDs'
+fi
 "$bin" conflicts --db @c --export "$hold" >private.json
 grep -q 'sensitive-example' private.json
 grep -q '"registered"' private.json

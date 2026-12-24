@@ -11,6 +11,7 @@ reject(){ if "$@" >rejected.log 2>&1; then echo "expected refusal line=${BASH_LI
 if [[ ${1:-} == --lab ]]; then
     [[ $EUID != 0 && $# == 1 && ${CASE_DATABASE:-} =~ ^pgmms_conflict_[a-z0-9]{1,16}$ ]]
     [[ -z ${PGMMS_PREVIOUS:-} && ! -e branches.json && ! -e summary.json && ! -e report.json ]]
+    [[ ! -e packet.json && ! -L packet.json && ! -e pending.json && ! -L pending.json ]]
     [[ -O . && $(stat -c %a .) == 700 && -r ${PGPASSFILE:-} && -r ${PGSERVICEFILE:-} ]]
     seen=' '
     for n in a b c; do
@@ -62,6 +63,35 @@ open_case(){
     found=$(grep -oE '"id": *"[a-f0-9]{64}"' summary.json | cut -d'"' -f4)
     [[ $found =~ ^[a-f0-9]{64}$ ]]
     printf '%s' "$found"
+}
+packet_id(){
+    local endpoint=$1 sender=$2 events=$3
+    "$bin" conflicts --db "@$endpoint" >pending.json
+    if grep -Eq 'private-|raw-|"(old|new|parents|row_key|body|original)"' pending.json; then exit 1; fi
+    psql -XqAtw -d "service=$endpoint" -v ON_ERROR_STOP=1 -v report="$(<pending.json)" -v sender="$sender" -v size="$events" <<'SQL'
+SELECT min(item->>'packet_id') FROM jsonb_array_elements(:'report'::jsonb->'pending') AS e(item)
+WHERE item->>'source'=:'sender' AND item->>'events'=:'size' AND item->>'state'='conflict'
+  AND NOT item ? 'id' AND NOT item ? 'hold_id' HAVING count(*)=1;
+SQL
+}
+check_export(){
+    local target=$1 token=$2 source=$3
+    [[ $token =~ ^[0-9a-f]{64}$ ]]
+    "$bin" conflicts --db "@$target" --export "$token" >packet.json
+    [[ $(stat -c %a packet.json) == 600 ]]
+    # Keep row data out of process arguments. Compare the complete export,
+    # including old images and event order, with the still-quarantined body.
+    [[ $({
+        printf "WITH doc AS (SELECT convert_from(decode('"
+        base64 -w0 <packet.json
+        cat <<'SQL'
+','base64'),'UTF8')::jsonb AS j)
+SELECT count(*)=1 FROM doc,pgmms.packets p JOIN pgmms.members m ON m.member_id=p.origin
+WHERE m.label=:'sender' AND p.state='conflict'
+  AND j=jsonb_build_object('packet_id',:'token','state',p.state,'original',p.body,'batch',p.batch,'source',m.label)
+  AND EXISTS(SELECT FROM pgmms.review_log WHERE case_id=:'token' AND action='export' AND actor=session_user);
+SQL
+    } |psql -XqAtw -v ON_ERROR_STOP=1 -v token="$token" -v sender="$source" -d "service=$target") == t ]]
 }
 resolve(){ "$bin" resolve --db @a --conflict "$1" --keep "$2"; }
 date -u
@@ -138,6 +168,20 @@ reject "$bin" resolve --db @b --conflict "$case1" --keep B
 reject "$bin" conflicts --db @b --export "$case1"
 reject resolve "$case1" C
 reject resolve "$(printf %064d 0)" B
+if [[ $# == 0 ]]; then
+    # Disposable databases only. An unchanged packet digest cannot prove
+    # that the local receipt still has the same event positions.
+    sql a "UPDATE pgmms.receipts SET event_ids=ARRAY[0]::bigint[] WHERE state='conflict'"
+    check a "SELECT count(*)=1 FROM pgmms.receipts WHERE event_ids=ARRAY[0]::bigint[]"
+    reject "$bin" conflicts --db @a --export "$case1"
+    if grep -Eq 'private-|originals' rejected.log; then exit 1; fi
+    reject resolve "$case1" B
+    check a "SELECT NOT EXISTS(SELECT FROM pgmms.review_log) AND NOT EXISTS(SELECT FROM pgmms.packets WHERE body ? 'decision')
+        AND (SELECT note='private-alpha' FROM items WHERE id=2)"
+    sql a "UPDATE pgmms.receipts r SET event_ids=pgmms.packet_event_ids(p.body)
+        FROM pgmms.packets p WHERE (r.origin,r.batch)=(p.origin,p.batch) AND p.state='conflict'"
+    echo 'PASS T09: invalid event receipt blocked export and resolution without a decision or audit'
+fi
 "$bin" conflicts --db @a --export "$case1" >branches.json
 grep -q 'private-alpha' branches.json
 grep -q 'private-bravo' branches.json
@@ -155,6 +199,12 @@ if [[ $# == 0 ]]; then
     echo 'PASS: history gap prevents sealing a decision without changing the local counter'
 fi
 resolve "$case1" B | grep -Eq '"created": *true'
+if [[ $# == 0 ]]; then
+    sql a "UPDATE pgmms.receipts SET event_ids=ARRAY[123]::bigint[] WHERE tx='decision/$case1'"
+    reject resolve "$case1" B
+    sql a "UPDATE pgmms.receipts SET event_ids=ARRAY[]::bigint[] WHERE tx='decision/$case1'"
+    echo 'PASS T09: repeated resolution required an intact decision receipt'
+fi
 resolve "$case1" B | grep -Eq '"created": *false'
 reject resolve "$case1" A
 check a "SELECT count(*)=2 AND count(DISTINCT action)=2 FROM pgmms.review_log"
@@ -221,6 +271,19 @@ reject resolve "$three" B
 reject "$bin" conflicts --db @a --export "$three"
 check a "SELECT count(*)=2 FROM pgmms.packets WHERE state='conflict'"
 echo 'PASS: a third known competing insert blocks binary resolution'
+from_c=$(packet_id a C 1)
+from_b=$(packet_id a B 1)
+[[ $from_c != "$from_b" ]]
+check_export a "$from_b" B
+check_export a "$from_c" C
+reject resolve "$from_c" C
+reject sync b c
+on_b=$(packet_id b C 1)
+[[ $on_b != "$from_c" ]]
+reject "$bin" conflicts --db @b --export "$from_c"
+check_export b "$on_b" C
+check a "SELECT count(*)=2 FROM pgmms.packets WHERE state='conflict'"
+echo 'PASS T09: three contenders retained, exports bound to the receiver and no binary decision'
 
 # An extra change on another key must not be silently discarded.
 sql a "BEGIN; INSERT INTO items VALUES(7,'raw-atomic',1,NULL); UPDATE items SET qty=10 WHERE id=2; COMMIT"
@@ -230,6 +293,23 @@ check b 'SELECT NOT EXISTS(SELECT FROM items WHERE id=7)'
 "$bin" conflicts --db @a >summary.json
 if grep -Eq '"id":|raw-|private-' summary.json; then exit 1; fi
 echo 'PASS: multi-event transaction stays quarantined with no partial decision'
+atomic=$(packet_id b A 2)
+[[ $atomic =~ ^[0-9a-f]{64}$ ]]
+if [[ $# == 0 ]]; then
+    sql b "UPDATE pgmms.receipts SET event_ids=array_reverse(event_ids)
+        WHERE state='conflict' AND cardinality(event_ids)=2"
+    check b "SELECT count(*)=1 FROM pgmms.receipts r JOIN pgmms.packets p USING(origin,batch)
+        WHERE r.event_ids<>pgmms.packet_event_ids(p.body)"
+    reject "$bin" conflicts --db @b --export "$atomic"
+    if grep -Eq 'raw-|private-|original' rejected.log; then exit 1; fi
+    check b "SELECT NOT EXISTS(SELECT FROM pgmms.review_log WHERE case_id='$atomic')"
+    sql b "UPDATE pgmms.receipts SET event_ids=array_reverse(event_ids)
+        WHERE state='conflict' AND cardinality(event_ids)=2"
+fi
+check_export b "$atomic" A
+grep -q 'raw-atomic' packet.json
+check b "SELECT (SELECT qty=20 FROM items WHERE id=2) AND NOT EXISTS(SELECT FROM items WHERE id=7)"
+echo 'PASS T09: receiver exported the complete two-event transaction without applying either row'
 
 # A local write invalidates the token.
 sql a "INSERT INTO items VALUES(5,'private-left',1,NULL)"
