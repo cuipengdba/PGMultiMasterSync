@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
@@ -158,6 +159,7 @@ func Invite(ctx context.Context, database string) (string, error) {
 
 type hello struct {
 	Node, Group, Manifest, Coordinator string
+	Retired, Retirement                string
 	Received                           map[string]int64
 	History                            map[string]string
 	Active                             map[string]bool
@@ -353,7 +355,12 @@ func refreshIfBehind(ctx context.Context, database string, source, target hello)
 
 func (h hello) acceptsRefresh(fresh hello, required int64) bool {
 	if fresh.Node != h.Node || fresh.Group != h.Group || fresh.Coordinator != h.Coordinator ||
+		fresh.Retired != h.Retired || fresh.Retirement != h.Retirement ||
 		fresh.Manifest != h.Manifest || fresh.Revision != h.Revision || fresh.Through < required || !fresh.Contiguous {
+		return false
+	}
+	if id := h.Retired; id != "" && (fresh.position(id) != h.position(id) ||
+		fresh.History[id] != h.History[id] || !maps.Equal(fresh.Active, h.Active)) {
 		return false
 	}
 	for origin, position := range h.Received {
@@ -432,6 +439,21 @@ func (h hello) hasDigests() bool {
 func verifyPair(ctx context.Context, left, right string, a, b hello) (hello, hello, error) {
 	if a.Group != b.Group || a.Coordinator != b.Coordinator || a.Node == b.Node {
 		return a, b, errors.New("peer identity or group mismatch")
+	}
+	// After an explicit retirement the third origin cannot supply a later
+	// batch. A shorter prefix on one survivor is a loss of evidence, even
+	// when its last receipt disappeared with the packet. Never seal new
+	// writes or attempt ordinary backlog recovery on that basis.
+	if a.Retired != b.Retired || a.Retirement != b.Retirement || (a.Retired == "") != (a.Retirement == "") {
+		return a, b, errRetirement
+	}
+	if id := a.Retired; id != "" {
+		if len(a.Active) != 2 || a.Active[id] || !maps.Equal(a.Active, b.Active) {
+			return a, b, errRetirement
+		}
+		if a.position(id) != b.position(id) {
+			return a, b, errRetiredHistory
+		}
 	}
 	a, err := refreshIfBehind(ctx, left, a, b)
 	if err != nil {

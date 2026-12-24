@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"strings"
 	"time"
 )
@@ -25,6 +26,8 @@ type prefixProof struct {
 
 type prefixSample struct {
 	Node, Group, Coordinator, Owner, Manifest string
+	Retired, Retirement                       string
+	Active                                    map[string]bool
 	Generation                                int64
 	Proofs                                    map[int]prefixProof
 }
@@ -79,7 +82,8 @@ func verifyPrefixes(ctx context.Context, names []string, obs []observation, r *r
 		}
 		valid := err == nil && ctx.Err() == nil && now.Node == prev.Node && now.Group == prev.Group &&
 			now.Coordinator == prev.Coordinator && now.Owner == prev.Owner && now.Generation == prev.Generation &&
-			now.Manifest == prev.Manifest
+			now.Manifest == prev.Manifest && maps.Equal(now.Active, prev.Active) &&
+			now.Retired == prev.Retired && now.Retirement == prev.Retirement
 		// Each direction is owned by exactly one group. A failed recheck
 		// leaves the first snapshot readable but the backlog indeterminate.
 		for _, cut := range groups[i] {

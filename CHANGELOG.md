@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- 修复[人工退役](docs/MEMBERSHIP.md#退役后的历史核对)后一端丢失退役节点的末包和回执时仍会继续投递的问题。[巡检](docs/MONITOR.md#退役后巡检)会核对退役任务和历史摘要，`status` 新增 `membership_ok`。
+
 - [T11 中断前复核](docs/acceptance/power.md#中断前只读复核)确认 C 仍暂停在同一个接收事务。恢复后按节点核验归档，拒绝重复计算的同步方向。
 
 - 新增 [`pgmms archive --verify --db @a`](docs/ARCHIVE.md#只读核验归档)，恢复前可只读核对归档文件并区分数据库缺包、归档缺失和回执不符。

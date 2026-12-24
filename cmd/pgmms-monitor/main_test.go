@@ -13,7 +13,7 @@ import (
 
 func fixture(t *testing.T, id string, count int) MonitorSample {
 	t.Helper()
-	status := fmt.Sprintf(`{"ok":true,"node_id":"%s","history_ok":true,"invalid_packets":0,"local_state":"active","identity_ok":true,
+	status := fmt.Sprintf(`{"ok":true,"node_id":"%s","history_ok":true,"invalid_packets":0,"local_state":"active","identity_ok":true,"membership_ok":true,
     "no_direct_pgactive":true,"layout_ok":true,"migrations_ok":true,"database":"secret-db","tables":[{"name":"secret-row"}]}`, id)
 	position := 0
 	if id == "secret-A" {
@@ -97,6 +97,55 @@ func TestStates(t *testing.T) {
 				t.Error("invented backlog")
 			}
 		}
+	}
+}
+
+func TestRetiredWriter(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		change     func(*MonitorSample)
+	}{
+		{"matching", "current", nil},
+		{"local state", "identity-mismatch", func(b *MonitorSample) { b.MembershipOK = false }},
+		{"wrong actor", "identity-mismatch", func(b *MonitorSample) { b.Retired = "secret-D" }},
+		{"other retirement", "identity-mismatch", func(b *MonitorSample) { b.Retirement = "secret-other" }},
+		{"extra writer", "identity-mismatch", func(b *MonitorSample) { b.Active["secret-D"] = true }},
+		{"absent", "history-gap", func(b *MonitorSample) { delete(b.Spans, b.Retired) }},
+		{"short", "history-gap", func(b *MonitorSample) {
+			v := b.Spans[b.Retired]
+			v.Count--
+			b.Spans[b.Retired] = v
+		}},
+		{"fork", "history-diverged", func(b *MonitorSample) {
+			v := b.Spans[b.Retired]
+			v.Digest = strings.Repeat("a", 64)
+			b.Spans[b.Retired] = v
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := fixture(t, "secret-A", 2), fixture(t, "secret-B", 2)
+			for _, s := range []*MonitorSample{&a, &b} {
+				s.Owner, s.Generation = "secret-owner", 2
+				s.Retired, s.Retirement = "secret-C", "secret-job"
+				s.Spans[s.Retired] = s.Spans["secret-A"]
+			}
+			if tc.change != nil {
+				tc.change(&b)
+			}
+			r := evaluate([]observation{{sample: a}, {sample: b}})
+			if r.OK != (tc.want == "current") || len(r.Directions) != 2 {
+				t.Fatal("wrong retirement status")
+			}
+			for _, d := range r.Directions {
+				if d.State != tc.want || (d.Behind != nil) != r.OK {
+					t.Fatal("incorrect retirement direction", d)
+				}
+			}
+			data, err := json.Marshal(r)
+			if err != nil || strings.Contains(string(data)+r.prometheus(), "secret-") {
+				t.Fatal("private retirement data in output")
+			}
+		})
 	}
 }
 

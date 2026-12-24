@@ -2,6 +2,23 @@
 
 [部署步骤](../MEMBERSHIP.md) · [English](../en/MEMBERSHIP.md) · [验收矩阵](../ACCEPTANCE.md)
 
+## T05 退役后的历史核对
+
+2026-12-24 在隔离容器中对比 [86adbfb](https://github.com/cuipengdba/PGMultiMasterSync/commit/86adbfbfbcb9a82e1a845f661984c4a06afc0404) 与修复后的开发版。使用 PostgreSQL 18.7。[发布包回归](../../tests/monitor-retired.sh)在三个一次性业务库模拟控制器记录，另在独立容器内的三套业务实例和三套 pgactive 传输实例上运行 [退役演练](../../tests/membership.sh)。两组实验均未使用现有业务库。
+
+修复前，A、B 上的 C 退役任务号不一致时，空轮仍报告成功。B 同时丢失 C 的末包和回执后，A 新增的一行仍被发到 B。下表故障发生时，旧巡检均报告两个方向正常。
+
+| 故障 | 修复后的结果 |
+| --- | --- |
+| B 的成员表将 C 标为隔离，控制器仍记录 C 已退役 | B 的 `membership_ok=false`，巡检报告 `identity-mismatch` |
+| A、B 的退役任务号不同 | 单库各自的状态可通过。两端巡检报告 `identity-mismatch`，使用控制器绑定的同步返回 `retirement-mismatch` |
+| B 的 C 末包被替换，包和回执中的摘要都与替换后的内容相符 | 两端批次数相同，巡检与同步均报告 `history-diverged` |
+| B 缺少 C 的末包及其回执 | 本地前缀仍连续。巡检报告 `history-gap`，同步返回 `retired-history-gap`。两个方向均不报告积压数，A、B 各一笔新写入保留在本地，尚未封包 |
+
+另用真实传输组完成 C 退役中断续跑，验证旧传输套接字拒绝连接。先保留回执并删除一个原包，控制器从归档补回后，A、B 各有 7 个版本、6 个包和 6 条回执。再同时移除 B 上 C 的最后一包及其回执。控制器拒绝投递，原 6 份归档未增加。仅在一次性测试库放回事先保存的原包，触发器重新生成回执。下轮两个方向各交付一笔，8 份归档均与两端回执匹配。C 没有收到这两笔写入。三套业务实例正常停止后离线页校验均通过。
+
+此处模拟的删除和恢复只用于构造测试故障。生产恢复须核对[独立备份](../BACKUP.md)及退役证据。两端同时丢失完全相同的历史时，比较两份副本无法识别缺口。三台虚拟机复验仍待完成。
+
 ## T05 区分无记录移出和人工退役
 
 2026-12-23 UTC，在断网的 Linux amd64 容器中运行[成员测试](../../tests/membership.sh)。每项使用三个 PostgreSQL 18.7 业务实例、三个 pgactive 2.1.10 传输实例。使用 [a3381b4](https://github.com/cuipengdba/PGMultiMasterSync/commit/a3381b4f1fb0cc4afa39abdcd94197262958ccbe) 的主程序和本次修改的托管脚本。

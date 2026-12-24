@@ -36,6 +36,20 @@ Either nonzero count causes exit 1. For matching identities and schemas, directi
 
 Each poll reads the retained packet bodies. Measure sampling time with representative history and large fields before setting the interval and `--timeout`. Preserve the evidence and [distinguish missing from inconsistent packets](../acceptance/replay.md#read-only-packet-checks). Never edit receipts, replay files directly or reset counters.
 
+## Monitor after retirement
+
+In the development build, `pgmms status` reports `membership_ok` for the local membership record. The local writer and founder must be active. Member states must agree with the recorded retirement. A managed group retains all three entries.
+
+After completing [permanent retirement](MEMBERSHIP.md#permanent-retirement) of C, keep the controller's three services configured. Select the two survivors for this check.
+
+```bash
+pgmms-monitor --peers @a,@b
+```
+
+The monitor contacts A and B only. Inconsistent active sets, retirement targets or task IDs produce `identity-mismatch`. Different counts for C's batches produce `history-gap`. Equal counts with different digests produce `history-diverged`. Both directions report the failure, omit backlog counts and return an overall exit code of 1. JSON and Prometheus output omit the retired ID and task ID.
+
+Keep all active writers in the list during an outage or an unexplained removal. The monitor reads the business databases. Consult the controller logs for the cause of a relay removal.
+
 ## Read a report
 
 Members are numbered from 1 in configuration order. Keep the order stable. The output omits connection details, database and service names, UUIDs, row values and filesystem paths.

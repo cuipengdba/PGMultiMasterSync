@@ -21,6 +21,7 @@ type MonitorSample struct {
 	OK                                             bool
 	Node                                           string `json:"node_id"`
 	IdentityOK                                     bool   `json:"identity_ok"`
+	MembershipOK                                   bool   `json:"membership_ok"`
 	HistoryOK                                      bool   `json:"history_ok"`
 	LayoutOK                                       bool   `json:"layout_ok"`
 	MigrationsOK                                   bool   `json:"migrations_ok"`
@@ -34,6 +35,7 @@ type MonitorSample struct {
 	SchemaHolds                                    int64  `json:"schema_holds"`
 	ConversionHolds                                int64  `json:"conversion_holds"`
 	Group, Coordinator, Owner, Manifest            string
+	Retired, Retirement                            string
 	Active                                         map[string]bool
 	Unsealed, OldestSeconds, StorageBytes, Through int64
 	Spans                                          map[string]struct {

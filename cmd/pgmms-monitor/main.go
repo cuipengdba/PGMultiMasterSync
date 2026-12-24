@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
 	"strings"
@@ -97,7 +98,7 @@ func inspectPeer(index int, o observation, total int) peer {
 		}
 	}
 	alert(!s.NoDirect || s.InboundSubscription, "native-replication")
-	alert(!s.IdentityOK || s.State != "active" || len(s.Active) != total || !s.Active[s.Node] || !s.Active[s.Coordinator], "membership")
+	alert(!s.IdentityOK || !s.MembershipOK || s.State != "active" || len(s.Active) != total || !s.Active[s.Node] || !s.Active[s.Coordinator], "membership")
 	alert(!s.LayoutOK || !s.MigrationsOK, "schema")
 	alert(!s.HistoryOK || s.Through != s.Spans[s.Node].Count, "history-gap")
 	alert(s.Conflicts > 0, "conflict")
@@ -117,7 +118,9 @@ func compare(a, b observation) (string, *int64) {
 	x, y := a.sample, b.sample
 	if x.Node == y.Node || x.Group != y.Group || x.Coordinator != y.Coordinator ||
 		!x.IdentityOK || !y.IdentityOK || !x.Active[y.Node] || !y.Active[x.Node] ||
-		x.Owner != y.Owner || x.Generation != y.Generation {
+		!x.MembershipOK || !y.MembershipOK || !maps.Equal(x.Active, y.Active) ||
+		x.Owner != y.Owner || x.Generation != y.Generation ||
+		x.Retired != y.Retired || x.Retirement != y.Retirement {
 		return "identity-mismatch", nil
 	}
 	if x.Manifest != y.Manifest {
@@ -125,6 +128,17 @@ func compare(a, b observation) (string, *int64) {
 	}
 	if !x.HistoryOK || !y.HistoryOK || x.Through != x.Spans[x.Node].Count || y.Through != y.Spans[y.Node].Count {
 		return "history-gap", nil
+	}
+	// A retired writer no longer has its own direction. Its history was
+	// frozen before retirement and must match on both surviving writers.
+	if x.Retired != "" {
+		a, b := x.Spans[x.Retired], y.Spans[x.Retired]
+		if a.Count != b.Count {
+			return "history-gap", nil
+		}
+		if a.Digest != b.Digest {
+			return "history-diverged", nil
+		}
 	}
 	from, received := x.Spans[x.Node], y.Spans[x.Node]
 	delta := from.Count - received.Count

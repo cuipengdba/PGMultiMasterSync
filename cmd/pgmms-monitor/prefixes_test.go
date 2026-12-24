@@ -11,6 +11,7 @@ import (
 func proofFor(s MonitorSample, i int) prefixSample {
 	return prefixSample{
 		Node: s.Node, Group: s.Group, Coordinator: s.Coordinator, Owner: s.Owner, Generation: s.Generation, Manifest: s.Manifest,
+		Retired: s.Retired, Retirement: s.Retirement, Active: s.Active,
 		Proofs: map[int]prefixProof{i: {Original: strings.Repeat("1", 64), Shared: strings.Repeat("1", 64)}},
 	}
 }
@@ -29,6 +30,9 @@ func TestUnequalHistories(t *testing.T) {
 		{"malformed proof", "unknown", 3, 1, func(p *prefixSample) { v := p.Proofs[0]; v.Shared = strings.Repeat("x", 64); p.Proofs[0] = v }},
 		{"replacement", "unknown", 3, 1, func(p *prefixSample) { p.Node = "other" }},
 		{"new generation", "unknown", 1, 3, func(p *prefixSample) { p.Generation++ }},
+		{"retirement changed between reads", "unknown", 1, 3, func(p *prefixSample) { p.Retirement = "secret-job" }},
+		{"retired writer changed between reads", "unknown", 1, 3, func(p *prefixSample) { p.Retired = "secret-former" }},
+		{"active set changed between reads", "unknown", 1, 3, func(p *prefixSample) { p.Active = nil }},
 		{"history changed between reads", "unknown", 1, 3, func(p *prefixSample) { v := p.Proofs[0]; v.Original = strings.Repeat("3", 64); p.Proofs[0] = v }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

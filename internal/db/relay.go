@@ -12,6 +12,8 @@ type RelayPair struct{ Sender, Receiver string }
 var (
 	errConnection     = errors.New("database connection failed")
 	errRegressed      = errors.New("receiver ahead of sender history")
+	errRetirement     = errors.New("survivors disagree on retirement or active membership")
+	errRetiredHistory = errors.New("retired writer history length differs between survivors")
 	errDiverged       = errors.New("shared transaction history diverged, isolate the restored node")
 	errPublishTimeout = errors.New("transport publish acknowledgement timed out")
 	errPublish        = errors.New("transport publisher unavailable or packet rejected")
@@ -28,6 +30,10 @@ func RetryReason(err error) string {
 		return "archive-space"
 	case errors.Is(err, errArchive):
 		return "archive-unavailable"
+	case errors.Is(err, errRetirement):
+		return "retirement-mismatch"
+	case errors.Is(err, errRetiredHistory):
+		return "retired-history-gap"
 	case errors.Is(err, errRegressed):
 		return "history-regressed"
 	case errors.Is(err, errDiverged):

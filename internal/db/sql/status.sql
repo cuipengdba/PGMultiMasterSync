@@ -72,10 +72,22 @@ SELECT coalesce((SELECT state FROM pgmms.members,pgmms.node WHERE member_id=node
            member_id=node_id AND cluster_id=group_id AND endpoint=pgmms.endpoint()
            AND retired_id IS DISTINCT FROM node_id AND NOT pg_is_in_recovery() END
            FROM pgmms.controller,pgmms.node,pgmms.mesh),false) AS identity_ok,
+       -- The managed controller binds three writers and can retire one
+       -- non-founder. A valid local endpoint alone does not establish that
+       -- the membership rows still agree with the retirement record.
+       coalesce((SELECT EXISTS(SELECT FROM pgmms.members WHERE member_id=node_id AND state='active')
+           AND EXISTS(SELECT FROM pgmms.members WHERE member_id=coordinator AND state='active')
+           AND (c.owner_id IS NULL OR (SELECT count(*) FROM pgmms.members)=3)
+           AND (c.retired_id IS NULL OR (c.owner_id IS NOT NULL AND c.generation>1
+               AND EXISTS(SELECT FROM pgmms.members WHERE member_id=c.retired_id)))
+           AND NOT EXISTS(SELECT FROM pgmms.members m WHERE m.state<>
+               CASE WHEN m.member_id=c.retired_id THEN 'retired' ELSE 'active' END)
+           FROM pgmms.controller c,pgmms.node,pgmms.mesh),false) AS membership_ok,
        coalesce((SELECT generation FROM pgmms.controller),0) AS generation \gset
 \else
 \set local_state unknown
 \set identity_ok false
+\set membership_ok false
 \set generation 0
 \endif
 \if :has_mesh
@@ -124,10 +136,11 @@ tracked AS (
 )
 SELECT json_build_object(
     'ok',:'no_direct_pgactive'::boolean AND coalesce((SELECT bool_and(healthy) FROM tracked),false) AND :conflicts=0 AND :waiting=0 AND :invalid_values=0 AND :'history_ok'::boolean
-        AND :'identity_ok'::boolean AND :'migrations_ok'::boolean AND :'local_state'='active',
+        AND :'identity_ok'::boolean AND :'membership_ok'::boolean AND :'migrations_ok'::boolean AND :'local_state'='active',
     'no_direct_pgactive',:'no_direct_pgactive'::boolean,
     'inbound_subscription',coalesce((SELECT bool_or(inbound_subscription) FROM tracked),false),
-    'local_state',:'local_state','identity_ok',:'identity_ok'::boolean,'generation',:generation,
+    'local_state',:'local_state','identity_ok',:'identity_ok'::boolean,'membership_ok',:'membership_ok'::boolean,
+    'generation',:generation,
     'ddl_revision',:ddl_revision,'migrations_ok',:'migrations_ok'::boolean,
     'unrepresentable',:invalid_values,'staged',:'proposals'::json,'conversion_holds',:conversions,
     'layout_ok',coalesce((SELECT bool_and(layout_ok) FROM tracked),false),

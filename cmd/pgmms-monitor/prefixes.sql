@@ -18,6 +18,9 @@ WITH requested AS (
 SELECT json_build_object(
     'node',node_id,'group',group_id,'coordinator',coordinator,
     'owner',coalesce(owner_id::text,''),'generation',generation,
+    'retired',retired_id,'retirement',retirement,
+    'active',coalesce((SELECT json_object_agg(member_id::text,true)
+                       FROM pgmms.members WHERE state='active'),'{}'::json),
     'manifest',pgmms.transfer_digest(),
     'proofs',(SELECT json_object_agg(idx,json_build_object('shared',shared,'original',original)) FROM proofs))
 FROM pgmms.node,pgmms.mesh,pgmms.controller;

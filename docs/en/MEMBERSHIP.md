@@ -54,6 +54,18 @@ bash deploy/pgactive/managed.sh run /var/lib/pgmms/relay
 
 The controller records an intent, fences the old sockets, and persists the same retirement ID in all three databases. After interruption, use `once` or `run` in the original directory to finish the job. Keep all three service names configured. Once retirement completes, only the two survivors are contacted. C retains its history and any subsequent local writes. Disable its application writers and revoke its old credentials separately.
 
+### Retired writer history
+
+After C retires, A and B should hold the same final batch from C. The development build checks both copies before sealing and sending new transactions. A missing packet can still be [restored from the archive](ARCHIVE.md) against a matching receipt. If the receipt disappeared too, both local histories can look contiguous.
+
+| Sync result | Meaning |
+| --- | --- |
+| `retirement-mismatch` | Retirement target, task or surviving membership differs. The controller can also stop earlier with `retirement proof mismatch` when checking its own record. |
+| `retired-history-gap` | The surviving copies have different batch counts for the retired writer. One side may have no batches left. |
+| `history-diverged` | A shared history digest differs, including equal-length histories from the retired writer. |
+
+Pause application writes and preserve both databases, the controller directory, backups and archives. On isolated copies, reconcile the final batch at retirement with the packets and receipts. Keep retired relays fenced. Avoid editing receipts or resetting counters. After restoring consistent history, check both directions and [monitor the survivors](MONITOR.md#monitor-after-retirement). Identical losses on both survivors require independent retirement records and backups to detect.
+
 ## T05 clone and reconnect test
 
 Run this test only on disposable databases. The [test script](../../tests/membership-clone.sh) copies C into another database on the same server. The copy has the same logical member, group, controller and generation, but a different database OID. The controller and direct sync in both directions reject the copy before it can publish. When the original C writes a different value under the same key, all six pgactive paths resume. The three original databases agree on 7 rows, 7 versions, 6 packets and 6 receipts. A second attempt with the copy still fails. Both container setups passed, including the lab entry point. Validation across three guests is pending.

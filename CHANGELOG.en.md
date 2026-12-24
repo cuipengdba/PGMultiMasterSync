@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Pause both directions when survivors disagree on [retirement](docs/en/MEMBERSHIP.md#retired-writer-history) or the retired writer's history. The [monitor](docs/en/MONITOR.md#monitor-after-retirement) now compares both copies and `status` reports `membership_ok`.
+
 - The [T11 rehearsal](docs/en/POWER.md#check-the-paused-transaction) checks that C is still paused in the same transaction, verifies archives against each writer after recovery and rejects duplicate directions.
 
 - Added [`pgmms archive --verify --db @a`](docs/en/ARCHIVE.md#verify-an-archive-without-writes) for read-only checks before recovery. The report distinguishes missing database packets, missing files and receipt mismatches.

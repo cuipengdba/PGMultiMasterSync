@@ -13,7 +13,7 @@ spans AS MATERIALIZED (
 )
 SELECT jsonb_build_object(
     'node',node_id,'group',group_id,'manifest',pgmms.transfer_digest(),'revision',ddl_revision,
-    'coordinator',coordinator,
+    'coordinator',coordinator,'retired',c.retired_id,'retirement',c.retirement,
     'invalid',pgmms.shadow_issues(),
     'blocked',(SELECT count(*) FROM jsonb_object_keys(layouts)),
     'resume',EXISTS(SELECT FROM pgmms.packets WHERE state='waiting'
@@ -30,4 +30,4 @@ SELECT jsonb_build_object(
     'history',coalesce((SELECT jsonb_object_agg(origin::text,proof) FROM spans),'{}'::jsonb),
     'received',coalesce((SELECT jsonb_object_agg(origin::text,last) FROM spans WHERE origin<>node_id),'{}'::jsonb),
     'unresolved',(SELECT count(*) FROM pgmms.packets WHERE state<>'applied'))
-FROM pgmms.node,pgmms.mesh,blocked
+FROM pgmms.node,pgmms.mesh,pgmms.controller c,blocked

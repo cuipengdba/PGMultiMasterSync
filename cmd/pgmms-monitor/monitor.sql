@@ -13,6 +13,7 @@ WITH pending AS (
 )
 SELECT json_build_object(
     'group',group_id,'coordinator',coordinator,'owner',coalesce(owner_id::text,''),
+    'retired',retired_id,'retirement',retirement,
     'manifest',pgmms.transfer_digest(),'through',next_batch-1,
     'active',coalesce((SELECT json_object_agg(member_id::text,true)
                        FROM pgmms.members WHERE state='active'),'{}'::json),
