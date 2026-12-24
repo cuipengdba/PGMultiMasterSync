@@ -58,6 +58,14 @@ func (r report) prometheus() string {
 			}
 		}
 	}
+	// A pre-upgrade database has no ordered receipt IDs. Omit the gauge
+	// when the sample cannot establish an invalid packet count.
+	gauge("invalid_packets", "Stored packets failing local integrity checks.")
+	for _, p := range r.Peers {
+		if p.Stats != nil && p.Stats.Invalid != nil {
+			fmt.Fprintf(&buf, "pgmms_invalid_packets{peer=\"%d\"} %d\n", p.Index, *p.Stats.Invalid)
+		}
+	}
 	gauge("direction_state", "State of each observed source and target pair.")
 	for _, d := range r.Directions {
 		fmt.Fprintf(&buf, "pgmms_direction_state{source=\"%d\",target=\"%d\",state=\"%s\"} 1\n", d.Source, d.Target, d.State)

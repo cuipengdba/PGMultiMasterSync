@@ -88,7 +88,7 @@ pgmms status --db @a
 | 看到的结果 | 建议操作 |
 |---|---|
 | `receipts_installed: false` | 核对数据库、部署角色和升级步骤 |
-| `history_ok: false` 或 `missing_packets` 大于零 | 查看本库回执、缺口和归档挂载。恢复原目录后重试同步。状态仅检查本地目录表与回执的一致性，未遍历文件或远端数据库 |
+| `history_ok: false` 或 `missing_packets` 大于零 | 检查本库回执、缺口和归档挂载。开发版还会[核对本地原包](MONITOR.md#核对本地原包)。若 `invalid_packets` 非零，先保留现场。`status` 不读取归档文件或远端库 |
 | `archive-space` | 用 `df -h -- "$PGMMS_ARCHIVE"` 和 `df -i -- "$PGMMS_ARCHIVE"` 分别检查字节和 inode，再核对配额。保留已有历史，恢复容量后重试 |
 | `archive-unavailable` | 检查控制器权限、磁盘空间、文件完整性和恢复上限。不要通过关闭归档或删除受损文件绕过失败 |
 | `history-gap` | 保留每份数据库和归档。若没有可信回执或原包，请停止受影响节点的入组、裁决与清理，等待有证据的恢复 |

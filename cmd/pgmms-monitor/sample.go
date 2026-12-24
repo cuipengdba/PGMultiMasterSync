@@ -29,9 +29,10 @@ type MonitorSample struct {
 	State                                          string `json:"local_state"`
 	Generation                                     int64
 	Conflicts, Waiting, Unrepresentable, Events    int64
-	Missing                                        int64 `json:"missing_packets"`
-	SchemaHolds                                    int64 `json:"schema_holds"`
-	ConversionHolds                                int64 `json:"conversion_holds"`
+	Missing                                        int64  `json:"missing_packets"`
+	Invalid                                        *int64 `json:"invalid_packets"`
+	SchemaHolds                                    int64  `json:"schema_holds"`
+	ConversionHolds                                int64  `json:"conversion_holds"`
 	Group, Coordinator, Owner, Manifest            string
 	Active                                         map[string]bool
 	Unsealed, OldestSeconds, StorageBytes, Through int64
@@ -88,8 +89,11 @@ func decodeMonitor(data []byte) (MonitorSample, error) {
 		sample.Node == "" || sample.Group == "" || sample.Coordinator == "" ||
 		sample.Manifest == "" || sample.Active == nil || sample.Spans == nil ||
 		sample.StorageBytes <= 0 || sample.Unsealed < 0 || sample.OldestSeconds < 0 ||
-		sample.Through < 0 {
+		sample.Through < 0 || sample.Invalid != nil && *sample.Invalid < 0 {
 		return MonitorSample{}, errors.New("invalid monitoring response")
+	}
+	if sample.Invalid == nil || *sample.Invalid != 0 {
+		sample.HistoryOK = false
 	}
 	for _, span := range sample.Spans {
 		if span.Count < 1 || !validDigest(span.Digest) {

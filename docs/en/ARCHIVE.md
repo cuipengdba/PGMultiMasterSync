@@ -66,7 +66,7 @@ Stop old workers and back up every database. Repeat `init` on each database with
 
 ## Diagnostics and limits
 
-- `receipts_installed: false` means the local receipt migration needs attention. `history_ok` and `missing_packets` check local metadata. They do not read the archive or certify other databases.
+- `receipts_installed: false` means the local receipt migration needs attention. The development build also [verifies local packets](MONITOR.md#check-local-packets). Preserve the evidence if `invalid_packets` is nonzero. `status` does not inspect archive files or certify other databases.
 - For `archive-space`, check blocks and inodes with `df -h -- "$PGMMS_ARCHIVE"` and `df -i -- "$PGMMS_ARCHIVE"`, then check the quota. Keep existing history and retry after adding capacity.
 - For `archive-unavailable`, check mounting, permissions, space, integrity and recovery limits. Preserve damaged files. Restore the original archive before retrying.
 - For `history-gap`, preserve all databases and archives. Without reliable evidence, keep joins, decisions and pruning paused for affected members.

@@ -42,6 +42,8 @@ sync(){ "$bin" sync --db "@$1" --peer "@$2" >pair.json; }
 identical(){
     local n data previous=''
     for n in a b c; do
+        # Include legitimate empty-event decision packets in the history check.
+        "$bin" status --db "@$n" >/dev/null
         data=$(sql "$n" "SELECT count(*),
             md5(string_agg(to_jsonb(i)::text,chr(10) ORDER BY id)),
             (SELECT count(*) FROM pgmms.packets),

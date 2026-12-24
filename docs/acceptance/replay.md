@@ -20,6 +20,26 @@
 
 The previous receiver accepted a duplicate even after the stored body lost its event list while its digest column stayed intact. The updated receiver rejected seven independent packet or receipt faults on PostgreSQL 18.7. All injections rolled back. Valid duplicates succeeded both before and after the missing predecessor arrived. Four concurrent retries and two further replays preserved the row, version, packet and receipt digests. These checks ran on three instances inside an isolated container. Cross-host testing remains pending.
 
+## 只读巡检核对原包
+
+2026-12-24 使用隔离的 PostgreSQL 18.7 容器验证。在同组两端都显示已追平后，分别颠倒接收端回执的事件编号、从原包移除事件列表，保留原有摘要列。提交 `63c7bd8` 的 `status` 和 `pgmms-monitor` 仍返回 0，两向均显示 `current`。相同故障下修订版两个命令均退出 1，两个方向均为 `history-gap`，不再给出积压批数。
+
+`tests/monitor.sh` 使用两个一次性数据库，注入错误后用只读事务采样。每项独立恢复原始记录，巡检程序没有修复权限要求。
+
+| 场景 | 结果 |
+| --- | --- |
+| 事件编号逆序、回执少一项、多一项或含空值 | 接收端 `invalid_packets=1`，`missing_packets=0`，来源端 `invalid_packets=0` |
+| 原包丢失事件列表 | 检测到原包与摘要不符 |
+| 组标识错误、事件列表类型错误、事件编号含测试字符串 | 即使同时重算了原包和回执摘要也能识别，采样未输出测试行值 |
+| 暂时隐藏回执中的事件编号列 | 无法核验的成员不提供原包异常数指标，两个方向告警 |
+| 恢复后再模拟原包整笔丢失 | 先恢复健康。随后只有回执的一笔计为 `missing_packets=1`，`invalid_packets=0` |
+
+额外试验在 1,024 个单事件事务后追加一个 8,192 事件的事务，共 1,025 包。对同一库执行三次本地 psql 状态检查，含连接时间的中位数由原来的 585 毫秒增至 684 毫秒。大事务回执缺少或多出末尾一个事件均能识别。容器使用 2 个 CPU 的配额和内存文件系统，计时受共享主机影响。生产采样周期应结合实际保留量测定。
+
+### Read-only packet checks
+
+In two disposable databases on PostgreSQL 18.7, the previous tools reported both directions current after a receipt was reordered or an event list was lost. The updated tools returned 1 and withheld both backlog estimates. The checks distinguish an inconsistent packet from a missing one, omit unverified counts on legacy installations and recover after the evidence is restored. A separate 1,025-packet test detected short and long receipts for an 8,192-event transaction. These are local checks. Test actual rows, archive files and cross-host recovery separately.
+
 ## 复现
 
 容器回归包含在 `make integration`。跨机验收必须另用三套空的专用实验库。仅在隔离环境执行。为三个不同实例配置服务 `a`、`b`、`c`，每个连接至同名新库并允许查询自身系统标识。将 `PGSERVICEFILE` 和 `PGPASSFILE` 置于工作目录之外。只允许实验账号读取连接文件。以下命令在专用非 root 账号下运行，先将 `SOURCE`、`PGMMS` 和 `CASE_DATABASE` 设为已核对的源码目录、程序绝对路径和实际实验库名。

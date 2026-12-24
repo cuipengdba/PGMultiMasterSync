@@ -5,19 +5,46 @@ SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname='pgmms'
     AND pg_get_userbyid(nspowner)=current_user) AS installed,
     NOT EXISTS (SELECT FROM pg_extension WHERE extname='pgactive') AS no_direct_pgactive \gset
 \if :installed
-SELECT to_regclass('pgmms.receipts') IS NOT NULL AS has_receipts \gset
-\if :has_receipts
+SELECT to_regclass('pgmms.receipts') IS NOT NULL AS has_receipts,
+       EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('pgmms.receipts')
+              AND attname='event_ids' AND NOT attisdropped) AS has_positions \gset
+\if :has_positions
+-- Compare actual packets in this same read-only snapshot. Matching digest
+-- columns alone cannot detect a damaged body or a reordered receipt.
 WITH spans AS (
     SELECT origin,count(*) AS n,max(batch) AS last FROM pgmms.packets GROUP BY origin
+), inventory AS (
+    SELECT count(*) FILTER (WHERE p.origin IS NULL) AS missing_packets,
+           count(*) FILTER (WHERE p.origin IS NOT NULL AND (
+               (p.tx,p.digest,p.state,p.reason) IS NOT DISTINCT FROM (r.tx,r.digest,r.state,r.reason)
+               AND p.digest=pgmms.digest(p.body)
+               AND p.body @> jsonb_build_object('group',(SELECT group_id FROM pgmms.mesh),
+                       'origin',p.origin,'batch',p.batch,'tx',p.tx)
+               AND CASE
+                   WHEN jsonb_typeof(p.body->'events') IS DISTINCT FROM 'array' THEN false
+                   WHEN p.body ? 'decision' THEN p.body->'events'='[]'::jsonb AND r.event_ids='{}'
+                       AND jsonb_typeof(p.body->'decision'->'case')='object'
+                       AND p.tx='decision/'||pgmms.digest(p.body->'decision'->'case')
+                   ELSE p.tx ~ '^[0-9]+$' AND array_ndims(r.event_ids)=1 AND array_lower(r.event_ids,1)=1
+                       AND cardinality(r.event_ids)>0
+                       -- Walk each list once. ROWS FROM pads the shorter one
+                       -- with NULL. Avoid casting malformed JSON into errors.
+                       AND NOT EXISTS (
+                           SELECT FROM ROWS FROM (jsonb_array_elements(p.body->'events'),
+                                                  unnest(r.event_ids)) AS x(e,id)
+                           WHERE id IS NULL OR id<=0 OR e->'id' IS DISTINCT FROM to_jsonb(id))
+               END
+           ) IS NOT TRUE) AS invalid_packets
+    FROM pgmms.packets p FULL JOIN pgmms.receipts r USING(origin,batch)
 )
 SELECT pgmms.receipts_match() AND NOT EXISTS(SELECT FROM spans WHERE n<>last)
-       AND coalesce((SELECT last FROM spans WHERE origin=node_id),0)=next_batch-1 AS history_ok,
-       (SELECT count(*) FROM pgmms.receipts r WHERE NOT EXISTS(
-           SELECT FROM pgmms.packets p WHERE (p.origin,p.batch)=(r.origin,r.batch))) AS missing_packets
-FROM pgmms.node,pgmms.mesh \gset
+       AND coalesce((SELECT last FROM spans WHERE origin=node_id),0)=next_batch-1
+       AND invalid_packets=0 AND missing_packets=0 AS history_ok,missing_packets,invalid_packets
+FROM pgmms.node,pgmms.mesh,inventory \gset
 \else
 \set history_ok false
 \set missing_packets NULL
+\set invalid_packets NULL
 \endif
 SELECT to_regclass('pgmms.migrations') IS NOT NULL AS has_migrations \gset
 \if :has_migrations
@@ -105,6 +132,7 @@ SELECT json_build_object(
     'unrepresentable',:invalid_values,'staged',:'proposals'::json,'conversion_holds',:conversions,
     'layout_ok',coalesce((SELECT bool_and(layout_ok) FROM tracked),false),
     'receipts_installed',:'has_receipts'::boolean,'history_ok',:'history_ok'::boolean,'missing_packets',:missing_packets,
+    'invalid_packets',:invalid_packets,
     'mode',CASE WHEN :generation>0 THEN 'managed' WHEN :members>1 THEN 'direct' ELSE 'local_capture' END,
     'members',:members,'conflicts',:conflicts,'waiting',:waiting,'schema_holds',:held,
     'node',node_name,'node_id',node_id,'database',current_database(),

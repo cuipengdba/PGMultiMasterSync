@@ -34,17 +34,18 @@ type peer struct {
 }
 
 type stats struct {
-	Generation      int64 `json:"generation"`
-	Conflicts       int64 `json:"conflicts"`
-	Waiting         int64 `json:"waiting"`
-	SchemaHolds     int64 `json:"schema_holds"`
-	ConversionHolds int64 `json:"conversion_holds"`
-	Unrepresentable int64 `json:"unrepresentable"`
-	Missing         int64 `json:"missing_packets"`
-	Unsealed        int64 `json:"unsealed_transactions"`
-	OldestSeconds   int64 `json:"oldest_unsealed_seconds"`
-	StorageBytes    int64 `json:"metadata_bytes"`
-	Events          int64 `json:"outbox_events"`
+	Generation      int64  `json:"generation"`
+	Conflicts       int64  `json:"conflicts"`
+	Waiting         int64  `json:"waiting"`
+	SchemaHolds     int64  `json:"schema_holds"`
+	ConversionHolds int64  `json:"conversion_holds"`
+	Unrepresentable int64  `json:"unrepresentable"`
+	Missing         int64  `json:"missing_packets"`
+	Invalid         *int64 `json:"invalid_packets"`
+	Unsealed        int64  `json:"unsealed_transactions"`
+	OldestSeconds   int64  `json:"oldest_unsealed_seconds"`
+	StorageBytes    int64  `json:"metadata_bytes"`
+	Events          int64  `json:"outbox_events"`
 }
 
 type direction struct {
@@ -87,7 +88,7 @@ func inspectPeer(index int, o observation, total int) peer {
 	p.Readable = true
 	p.Stats = &stats{
 		Generation: s.Generation, Conflicts: s.Conflicts, Waiting: s.Waiting, SchemaHolds: s.SchemaHolds,
-		ConversionHolds: s.ConversionHolds, Unrepresentable: s.Unrepresentable, Missing: s.Missing,
+		ConversionHolds: s.ConversionHolds, Unrepresentable: s.Unrepresentable, Missing: s.Missing, Invalid: s.Invalid,
 		Unsealed: s.Unsealed, OldestSeconds: s.OldestSeconds, StorageBytes: s.StorageBytes, Events: s.Events,
 	}
 	alert := func(b bool, name string) {

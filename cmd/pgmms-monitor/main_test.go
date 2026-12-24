@@ -13,7 +13,7 @@ import (
 
 func fixture(t *testing.T, id string, count int) MonitorSample {
 	t.Helper()
-	status := fmt.Sprintf(`{"ok":true,"node_id":"%s","history_ok":true,"local_state":"active","identity_ok":true,
+	status := fmt.Sprintf(`{"ok":true,"node_id":"%s","history_ok":true,"invalid_packets":0,"local_state":"active","identity_ok":true,
     "no_direct_pgactive":true,"layout_ok":true,"migrations_ok":true,"database":"secret-db","tables":[{"name":"secret-row"}]}`, id)
 	position := 0
 	if id == "secret-A" {
@@ -29,6 +29,32 @@ func fixture(t *testing.T, id string, count int) MonitorSample {
 		t.Fatal(err)
 	}
 	return got
+}
+
+func TestPacketIntegritySample(t *testing.T) {
+	for _, count := range []string{"0", "2", "null", "-1"} {
+		data := fmt.Sprintf(`{"ok":true,"history_ok":true,"node_id":"test","invalid_packets":%s}
+{"group":"g","coordinator":"test","active":{},"manifest":"digest","spans":{},"storagebytes":1}`, count)
+		s, err := decodeMonitor([]byte(data))
+		if count == "-1" {
+			if err == nil {
+				t.Fatal("accepted negative invalid packet count")
+			}
+			continue
+		}
+		if err != nil || s.HistoryOK != (count == "0") {
+			t.Fatalf("invalid_packets=%s history=%v err=%v", count, s.HistoryOK, err)
+		}
+		metrics := evaluate([]observation{{sample: s}}).prometheus()
+		prefix := `pgmms_invalid_packets{peer="1"} `
+		if count == "null" {
+			if strings.Contains(metrics, prefix) {
+				t.Fatal("reported an unknown count")
+			}
+		} else if !strings.Contains(metrics, prefix+count+"\n") {
+			t.Fatalf("missing count %s", count)
+		}
+	}
 }
 
 func TestStates(t *testing.T) {

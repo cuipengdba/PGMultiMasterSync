@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Fixed false healthy reports for damaged packets and reordered receipts. [Read-only checks](docs/en/MONITOR.md#check-local-packets) now report `invalid_packets` separately from missing packets.
+
 - Receivers can [export individual transactions](docs/en/SYNC.md#export-a-multi-party-or-multi-row-conflict) for multi-party and multi-row conflicts. Fixed a bug that allowed export or resolution with incorrect event IDs in a receipt.
 
 - [T11](docs/en/POWER.md#interrupting-recovery-a-second-time) now tests an unwritable archive, a nearly full volume and a second receiver crash during replay. The single-cut lab command remains available.

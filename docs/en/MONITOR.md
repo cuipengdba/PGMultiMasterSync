@@ -22,6 +22,20 @@ List every active member. The default is `@a,@b,@c`. Use `--peers` to override i
 | 1 | Alert or incomplete sample. Keep the report, including readable members |
 | 2 | Invalid arguments. See `pgmms-monitor --help` |
 
+## Check local packets
+
+In the development build, `pgmms status --db @b` and `pgmms-monitor` recompute the digest of each stored packet in a read-only snapshot. Each check covers the group, origin, batch, transaction ID, receipt state, reason and ordered event IDs. No configuration change is needed. After a restore, check the restored node first, then sample all peers.
+
+| Field | Meaning |
+| --- | --- |
+| `missing_packets` | Receipts without a local packet |
+| `invalid_packets` | Stored packets that fail verification, including packets with a missing receipt |
+| `history_ok` | Both counts are zero, the local sequence is contiguous, and the receipt trigger and local batch counter pass their checks |
+
+Either nonzero count causes exit 1. For matching identities and schemas, directions involving the affected member report `history-gap` and omit backlog counts. Prometheus exposes `pgmms_invalid_packets{peer="2"}`. A legacy installation without ordered receipt IDs reports `invalid_packets` as `null` and omits the gauge for that peer. Check its upgrade history.
+
+Each poll reads the retained packet bodies. Measure sampling time with representative history and large fields before setting the interval and `--timeout`. Preserve the evidence and [distinguish missing from inconsistent packets](../acceptance/replay.md#read-only-packet-checks). Never edit receipts, replay files directly or reset counters.
+
 ## Read a report
 
 Members are numbered from 1 in configuration order. Keep the order stable. The output omits connection details, database and service names, UUIDs, row values and filesystem paths.
@@ -36,7 +50,7 @@ Members are numbered from 1 in configuration order. Keep the order stable. The o
 
 Each database supplies one read-only repeatable-read snapshot. Independent sampling can briefly show lag or a receiver ahead of its source. The development build checks the stored digests of the batches shared by each source and receiver. When positions differ and both histories are nonempty, it makes one more read-only query per member holding a longer history. All comparisons on that member share the query and the original deadline. The monitor verifies the longer history up to the first snapshot, ignoring newer appends. A changed identity or history, a timeout, or a missing proof during this check leaves the direction `unknown` without a backlog count.
 
-For example, a restored C might reuse batch 2 and publish batch 3 while A still has the original batch 2. The monitor then reports `history-diverged` for C to A and omits the lag metric. See the [physical restore rehearsal](../acceptance/backup.md). Check actual packet bodies and business rows separately. Monitor the worker process independently, especially when idle. A nonzero exit never authorizes a rebuild.
+For example, a restored C might reuse batch 2 and publish batch 3 while A still has the original batch 2. The monitor then reports `history-diverged` for C to A and omits the lag metric. See the [physical restore rehearsal](../acceptance/backup.md). Cross-node comparisons use stored digests. Check the actual business rows separately. Monitor the worker process independently, especially when idle. A nonzero exit never authorizes a rebuild.
 
 ## Optional one-minute polling
 

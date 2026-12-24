@@ -100,6 +100,66 @@ grep -q '"source":2,"target":1,"state":"current","missing_deliveries":0' report
 sync_pair
 check 0
 echo 'PASS: verified nonempty history, failed prefix check hid lag without losing the healthy direction'
+# With matching stored digest columns, the old monitor called both
+# directions current. Corrupt only the disposable receiver. No sync runs
+# until the original packet and receipt have both been restored.
+sql b "CREATE TABLE saved_packet AS
+    SELECT p.body,p.digest,r.event_ids FROM pgmms.packets p JOIN pgmms.receipts r USING(origin,batch)
+    WHERE p.batch=1"
+[[ $(sql b 'SELECT cardinality(event_ids) FROM saved_packet') == 3 ]]
+bad_history(){
+    local why=$1 rc=0
+    PGOPTIONS='-c default_transaction_read_only=on' pgmms status --db @secret_b >status.json 2>diag || rc=$?
+    [[ $rc == 1 && ! -s diag ]]
+    grep -Eq '"history_ok" *: *false' status.json
+    grep -Eq '"invalid_packets" *: *1[,}]' status.json
+    grep -Eq '"missing_packets" *: *0[,}]' status.json
+    if grep -q 'private-row' status.json; then exit 1; fi
+    check 1 --format prometheus
+    grep -qx 'pgmms_invalid_packets{peer="1"} 0' report
+    grep -qx 'pgmms_invalid_packets{peer="2"} 1' report
+    [[ $(grep -c '^pgmms_direction_state{.*state="history-gap"} 1' report) == 2 ]]
+    if grep -q '^pgmms_missing_deliveries{' report; then exit 1; fi
+    echo "PASS T08: status and monitor rejected $why without reporting a delivery count"
+    sql b "UPDATE pgmms.packets p SET body=s.body,digest=s.digest FROM saved_packet s WHERE p.batch=1;
+           UPDATE pgmms.receipts r SET digest=s.digest,event_ids=s.event_ids FROM saved_packet s WHERE r.batch=1"
+}
+sql b 'UPDATE pgmms.receipts SET event_ids=array_reverse(event_ids) WHERE batch=1'
+bad_history reversed-receipt
+sql b 'UPDATE pgmms.receipts SET event_ids=event_ids[1:2] WHERE batch=1'
+bad_history short-receipt
+sql b 'UPDATE pgmms.receipts SET event_ids=array_append(event_ids,4::bigint) WHERE batch=1'
+bad_history long-receipt
+sql b "UPDATE pgmms.packets SET body=body-'events' WHERE batch=1"
+bad_history lost-events
+# Recompute both digest columns so each probe exercises an independent
+# check. Malformed input must never be cast into a database diagnostic.
+changed_body(){
+    sql b "UPDATE pgmms.packets SET body=$1 WHERE batch=1;
+           UPDATE pgmms.packets SET digest=pgmms.digest(body) WHERE batch=1;
+           UPDATE pgmms.receipts r SET digest=p.digest FROM pgmms.packets p
+             WHERE (p.origin,p.batch)=(r.origin,r.batch) AND p.batch=1"
+}
+changed_body "jsonb_set(body,'{group}',to_jsonb('wrong-group'::text))"
+bad_history wrong-group
+changed_body "jsonb_set(body,'{events}','{}')"
+bad_history malformed-events
+changed_body "jsonb_set(body,'{events,0,id}',to_jsonb('private-row'::text))"
+bad_history malformed-id
+sql b 'UPDATE pgmms.receipts SET event_ids=ARRAY[NULL,2,3]::bigint[] WHERE batch=1'
+bad_history missing-id
+# A database awaiting the ordered-receipt migration cannot report zero.
+sql b 'ALTER TABLE pgmms.receipts RENAME COLUMN event_ids TO saved_ids'
+check 1 --format prometheus
+grep -qx 'pgmms_invalid_packets{peer="1"} 0' report
+if grep -q '^pgmms_invalid_packets{peer="2"}' report; then exit 1; fi
+[[ $(grep -c '^pgmms_direction_state{.*state="history-gap"} 1' report) == 2 ]]
+sql b 'ALTER TABLE pgmms.receipts RENAME COLUMN saved_ids TO event_ids'
+check 0
+grep -q '"invalid_packets":0' report
+PGOPTIONS='-c default_transaction_read_only=on' pgmms status --db @secret_b >status.json
+grep -Eq '"invalid_packets" *: *0[,}]' status.json
+echo 'PASS T08: original packet and ordered receipt restored healthy read-only samples'
 sql a "UPDATE secret_items SET note='one' WHERE id=1"
 sql b "UPDATE secret_items SET note='different' WHERE id=1"
 rc=0
@@ -110,6 +170,6 @@ grep -Eq '"conflicts":[1-9]' report
 sql b 'DELETE FROM pgmms.packets WHERE origin<>(SELECT node_id FROM pgmms.node) AND batch=1'
 check 1
 grep -q '"history-gap"' report
-grep -q '"missing_packets":1' report
+grep -q '"missing_packets":1,"invalid_packets":0' report
 [[ $(sql b 'SELECT count(*) FROM pgmms.packets WHERE origin<>(SELECT node_id FROM pgmms.node) AND batch=1') == 0 ]]
 echo 'PASS: packaged monitor reports unresolved conflict, missing packet and offline member without repairing history'
